@@ -1,3 +1,4 @@
+import {createPortal} from 'react-dom';
 import {civetAt} from '../lib/civet.js';
 import {howlAt,howlTimeline} from '../lib/howlTimeline.js';
 import MonitorMetricCard,{MonitorMetricData} from './MonitorMetricCard.jsx';
@@ -311,13 +312,13 @@ export default function VideoSyncPhysiologySidebar({
     civet:Boolean(civetAt(civet?.rows||[],playheadS)),howl:Boolean(howlAt(howlPoints,playheadS))||howlPoints.some(p=>p.t<=playheadS&&p.connection_state==='command'),
     respiration:recent?.respiration!=null||recent?.motion!=null,
   };
+  const dataNotice=(civet?.error||howl?.error)?<div className="review-data-retry">{[[civet,'Pressure'],[howl,'Howl']].filter(([state])=>state?.error).map(([state,label])=><button key={label} type="button" onClick={state.retry}>{label} data unavailable · Retry</button>)}</div>:null;
   return (
-    <MonitorMetricData.Provider value={{rows:normalizedRows,playheadS,currentBp,bloodPressureReadings,pulseOxReadings}}><VideoTelemetryOverlays controller={overlays} resizable={resizable} dashboard={dashboard} availability={availability} overlayEntries={[
+    <MonitorMetricData.Provider value={{rows:normalizedRows,playheadS,currentBp,bloodPressureReadings,pulseOxReadings}}>{dataNotice&&(overlays?.pickerTarget?createPortal(dataNotice,overlays.pickerTarget):!overlays?dataNotice:null)}<VideoTelemetryOverlays controller={overlays} resizable={resizable} dashboard={dashboard} availability={availability} overlayEntries={[
       {id:'civet',label:'Pelvic response',child:civet?.rows?.length>0?<CivetCard rows={civet.rows} analysis={civet.analysis} sessionId={civet.sessionId} markers={[{t:phaseSession?.climax_offset_s,label:"Manual climax"}]} playheadS={playheadS} onSeek={onSeek} onPlay={onPlay} compact windowSeconds={zoomWindow}/>:<SavedSensorState label="Pressure" state={civet}/>},
       {id:'howl',label:'Howl timeline',child:howl?.rows?.length>0?<HowlTimelineCard rows={howl.rows} error={howl.error} onRetry={howl.retry} compact playheadS={playheadS} xDomain={safeDomain} onSeek={onSeek}/>:<SavedSensorState label="Howl" state={howl}/>},
     ]}>
     <section className={`${compact ? "flex h-full min-h-0 flex-col gap-1 overflow-hidden p-2" : "space-y-3 p-3"} rounded-2xl border border-primary/15 bg-gradient-to-b from-primary/[0.055] via-card to-card shadow-sm`}>
-      {(civet?.error||howl?.error)&&<div className="review-data-retry">{[[civet,'Pressure'],[howl,'Howl']].filter(([state])=>state?.error).map(([state,label])=><button key={label} type="button" onClick={state.retry}>{label} data unavailable · Retry</button>)}</div>}
       {(!compact || !resizable) && !dashboard && <div className="flex shrink-0 items-start justify-between gap-3">
         <div>
           <p className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-primary">
