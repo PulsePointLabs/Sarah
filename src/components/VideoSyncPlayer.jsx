@@ -1,3 +1,5 @@
+import {buildSarahPersonalityPrompt,readSarahPersonalitySettings} from '../utils/sarahPersonality.js';
+import {createReviewMicrophone,reviewMicrophoneMeter} from '../lib/reviewMicrophone.js';
 import VideoReviewDisplayControls from './VideoReviewDisplayControls.jsx';
 import VideoEventContextCard from "./VideoEventContextCard.jsx";
 import {useOverlayCardSetting} from './VideoOverlayPreferences.jsx';
@@ -1096,7 +1098,8 @@ export default function VideoSyncPlayer({
   const eventsRef = useRef(events);
   const sttSupported = !!navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== "undefined";
   const newNoteRef = useRef(null);
-  const openEventEditorRef=useRef(null), dialogDictationEpoch=useRef(0);
+  const openEventEditorRef=useRef(null), dialogDictationEpoch=useRef(0),dialogMicrophone=useRef(null),annotationSubmitPending=useRef(false);
+  const [dictationPhase,setDictationPhase]=useState('idle');
   const [playbackControlsRevealed,setPlaybackControlsRevealed]=useState(false);
 
 
@@ -1441,12 +1444,24 @@ export default function VideoSyncPlayer({
   }, []);
 
   const stopListening = useCallback(() => {
+    if(dialogMicrophone.current&&['requesting','listening','transcribing'].includes(dialogMicrophone.current.phase))return dialogMicrophone.current.stop();
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
       mediaRecorderRef.current.stop();
     }
   }, []);
 
   const startSpeechRecording = useCallback(async (mode) => {
+    if(mode==='dialog'){
+      if(!dialogMicrophone.current)dialogMicrophone.current=createReviewMicrophone({
+        getUserMedia:()=>navigator.mediaDevices.getUserMedia({audio:true}),
+        createRecorder:stream=>new MediaRecorder(stream,{mimeType:MediaRecorder.isTypeSupported('audio/webm;codecs=opus')?'audio/webm;codecs=opus':MediaRecorder.isTypeSupported('audio/webm')?'audio/webm':'audio/ogg'}),
+        transcribe:transcribeAudio,createMeter:reviewMicrophoneMeter,onLevel:setDictationLevel,
+        onText:(text,previous)=>{const next=mergeReviewDictation(latestNewNoteRef.current,previous,text);latestNewNoteRef.current=next;setNewNote(next);},
+        onState:(phase,message)=>{setDictationPhase(phase);setIsListening(['requesting','listening'].includes(phase));setInterimText(phase==='transcribing'?'Finishing dictation…':'');if(message)setAutoTagError(message);else if(phase==='requesting')setAutoTagError('');},
+      });
+      await dialogMicrophone.current.start();return;
+    }
+
     if (mediaRecorderRef.current?.state === "recording") return;
     const draftEpoch=mode === "dialog" ? ++dialogDictationEpoch.current : null;
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -1547,8 +1562,8 @@ export default function VideoSyncPlayer({
   }, [resumeAfterQuickDictation, saveQuickVoiceEvent, showQuickNotice, transcribeAudio]);
 
   const toggleListening = useCallback(async () => {
-    if (isListening) {
-      stopListening();
+    if (dialogMicrophone.current&&['requesting','listening','transcribing'].includes(dialogMicrophone.current.phase)) {
+      await dialogMicrophone.current.stop();
       return;
     }
     try {
@@ -1586,6 +1601,7 @@ export default function VideoSyncPlayer({
 
   useEffect(() => () => {
     dialogDictationEpoch.current++;
+    dialogMicrophone.current?.cancel();
     if (quickNoticeTimerRef.current) clearTimeout(quickNoticeTimerRef.current);
     if (mediaRecorderRef.current?.state !== "inactive") mediaRecorderRef.current?.stop();
     mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
@@ -1653,9 +1669,9 @@ export default function VideoSyncPlayer({
     finally { setClearingEventAnnotations(false); }
   };
 
-  const commitAdd = async ({ resume = false } = {}) => {
-    const cleanNote = newNote.trim();
-    if (!cleanNote || savingEvent || isListening || interimText) return;
+  const commitAdd = async ({ resume = false,noteOverride } = {}) => {
+    const cleanNote = String(noteOverride??newNote).trim();
+    if (!cleanNote || savingEvent || (noteOverride===undefined&&(isListening||interimText))) return;
     stopListening();
     setSavingEvent(true);
     const annotationFeed = { ...(annotationDraftFeedRef.current || selectedAnnotationFeedRef.current) };
@@ -1706,6 +1722,12 @@ export default function VideoSyncPlayer({
     }
   };
 
+  const submitAnnotation=async()=>{
+    if(annotationSubmitPending.current||savingEvent)return;
+    annotationSubmitPending.current=true;const epoch=dialogDictationEpoch.current;
+    try{await dialogMicrophone.current?.stop();if(epoch!==dialogDictationEpoch.current)return;await commitAdd({resume:true,noteOverride:latestNewNoteRef.current});}finally{annotationSubmitPending.current=false;}
+  };
+
   const startAddAtPlayhead = () => {
     setNewVisualAnnotation(null);
     annotationDraftFeedRef.current = { ...selectedAnnotationFeedRef.current };
@@ -1723,9 +1745,10 @@ export default function VideoSyncPlayer({
     setTimeout(() => newNoteRef.current?.focus(), 80);
   };
 
-  openEventEditorRef.current=(dictate=false)=>{startAddAtPlayhead();if(dictate)void toggleListening();};
+  openEventEditorRef.current=(dictate=false)=>{if(!addingNew)startAddAtPlayhead();if(dictate)void toggleListening();};
 
   const openVisualMarkup=async(event=null,index=null)=>{
+    void dialogMicrophone.current?.stop();
     try{
       const initial=event?.visual_annotation||(!event?newVisualAnnotation:null);
       if(initial){setVisualMarkupTarget({initial,event,index});return;}
@@ -1753,11 +1776,14 @@ export default function VideoSyncPlayer({
     }
     setVisualMarkupTarget(null);
   };
-  const reviewVisualMarkup=async(annotation,reference)=>{
-    const current=visualAnnotationAIContext(annotation),prior=reference?visualAnnotationAIContext(reference):{images:[],prompt:''};
+  const reviewVisualMarkup=async(annotation,reference,nextReference)=>{
+    const current=visualAnnotationAIContext(annotation),prior=reference?visualAnnotationAIContext(reference):{images:[],prompt:''},following=nextReference&&nextReference.event_id!==reference?.event_id?visualAnnotationAIContext(nextReference):{images:[],prompt:''};
     const raw=annotation.frame.data_url;
-    const images=[...current.images,...(/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(raw)?[{filename:'unmarked-current-frame.jpg',media_type:'image/jpeg',data:raw.split(',')[1]}]:[]),...prior.images.map(image=>({...image,filename:'reference-marked-frame.jpg'}))];
-    const result=await base44.integrations.Core.InvokeLLM({foreground:true,model:'claude_sonnet_4_6',max_tokens:1800,max_images:images.length,images,response_json_schema:{type:'object',properties:{summary:{type:'string'},findings:{type:'array',items:{type:'object',properties:{label:{type:'string'},observation:{type:'string'},uncertainty:{type:'string'}},required:['label','observation','uncertainty']}}},required:['summary','findings']},prompt:`You are Sarah reviewing Ben's user-marked frame from a private ${isExploration?'body exploration':'physiological session'} video. Address him as you/your. Use a candid, anatomical, analytical tone. Describe the labeled aspects only; distinguish visible observations from local image measurements and uncertainty. Do not eroticize, infer hidden anatomy, or equate apparent size or skin-color changes with a physiological diagnosis. The current labeled image is followed by its unmarked original; the final image, when present, is the reference. Report a compact summary and one finding per relevant label. ${current.prompt}${prior.prompt?`\nREFERENCE FRAME:\n${prior.prompt}`:''}`});
+    const images=[...current.images,...(/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(raw)?[{filename:'unmarked-current-frame.jpg',media_type:'image/jpeg',data:raw.split(',')[1]}]:[]),...prior.images.map(image=>({...image,filename:'earlier-comparison-marked-frame.jpg'})),...following.images.map(image=>({...image,filename:'later-comparison-marked-frame.jpg'}))];
+    const result=await base44.integrations.Core.InvokeLLM({foreground:true,model:'claude_sonnet_4_6',max_tokens:1800,max_images:images.length,images,response_json_schema:{type:'object',properties:{summary:{type:'string'},findings:{type:'array',items:{type:'object',properties:{region:{type:'string',enum:['Scrotum','Penis / glans','Feet','Toes','Skin','Other']},label:{type:'string'},observation:{type:'string'},comparison:{type:'string'},uncertainty:{type:'string'}},required:['label','observation','uncertainty']}}},required:['summary','findings']},prompt:`You are Sarah, helping Ben understand his own marked physiological session images. Speak to him as you/your in familiar, clear, plain English, with precise anatomical names. Write naturally rather than as a lab report or machine-generated checklist. Explain what changed and what it means visually before giving numbers. Use "glans", not "glands", when referring to penile anatomy. Organize findings into the marked body regions: Scrotum, Penis / glans, Feet, Toes, Skin, Other. Use brief connected observations for each relevant region; do not inventory unrelated anatomy or equipment. If visible and supported, describe apparent fullness/engorgement, scrotal position or width, toe flexion, ankle/foot position, and skin appearance. Do not infer hidden anatomy, muscle force, diagnoses, actual circumference or physiological certainty from pixel measurements.
+Current marked and unmarked frames come first. Any comparison images have their own filenames and timestamps; distinguish earlier, current and later explicitly. Compare only supplied same-camera evidence. Describe progression only when those frames exist. If a measured change is meaningful, explain it naturally (for example, a larger marked width or darker sampled patch) with the supplied number; do not invent measurements. Image-plane width is not girth or proof of engorgement. Pose/exposure differences are alternative explanations when relevant. State a specific uncertainty once, rather than repeating boilerplate in every finding. Keep the summary to 1–3 natural sentences, then one concise finding for each relevant label, grouped by region. The comparison field describes earlier/current/later progression when available; otherwise leave it empty. Uncertainty may be empty when no additional caveat is needed. Return all useful marked regions without padding.
+${buildSarahPersonalityPrompt(readSarahPersonalitySettings(),{isTechnical:false})}
+${current.prompt}${prior.prompt?`\nCOMPARISON FRAME:\n${prior.prompt}`:''}${following.prompt?`\nLATER MARKED EVENT:\n${following.prompt}`:''}\nFINAL WRITING STYLE: Answer Ben's question, What changed here? Lead with the visible change in ordinary language; numbers support the explanation. Each finding is a short natural paragraph, not a lab checklist. Do not write Observation/Interpretation/Limitations labels in the prose. Use precise anatomy without stiff or robotic wording.`});
     return {summary:String(result?.summary||''),findings:Array.isArray(result?.findings)?result.findings:[]};
   };
   const renderVisualMarkup=()=>visualMarkupTarget?<VisualEventMarkup key={visualMarkupTarget.event?.event_id||'new-event'} initial={visualMarkupTarget.initial} eventId={visualMarkupTarget.event?.event_id} events={events} onApply={applyVisualMarkup} onReview={reviewVisualMarkup} onClose={()=>setVisualMarkupTarget(null)}/>:null;
@@ -2383,25 +2409,10 @@ export default function VideoSyncPlayer({
       // M: toggle timestamped voice annotation. Playback resumes only after transcription + save.
       if (code === "KeyM" && !inInput && !addingNew && !e.repeat) {
         e.preventDefault();
-        if(fullTelemetryView)openEventEditorRef.current?.(true);
-        else void toggleQuickDictation();
+        openEventEditorRef.current?.(true);
       }
 
-      // S: pause video + open event form at current playhead (if not already open)
-      if (code === "KeyS" && !inInput) {
-        e.preventDefault();
-        telemetryWindow.target?.focus();
-        if (videoRef.current && !videoRef.current.paused) videoRef.current.pause();
-        if (!addingNew) {
-          annotationDraftFeedRef.current = { ...selectedAnnotationFeedRef.current };
-          setNewMin(String(Math.floor(playheadS / 60)));
-          setNewSec(String(Math.round(playheadS % 60)));
-          setNewCats([lastUsedCat]);
-          setAddingNew(true);
-          // Focus the textarea after render
-          setTimeout(() => newNoteRef.current?.focus(), 50);
-        }
-      }
+
     };
     window.addEventListener("keydown", handleKeyDown);
     telemetryWindow.target?.addEventListener("keydown", handleKeyDown);
@@ -2752,7 +2763,10 @@ export default function VideoSyncPlayer({
   const handleAnnotationOpenChange = (open) => {
           if (!open) {
             dialogDictationEpoch.current++;
+            dialogMicrophone.current?.cancel();
+            mediaStreamRef.current?.getTracks().forEach(track=>track.stop());
             stopListening();
+            setIsListening(false);setInterimText('');setDictationLevel(0);
             setAddingNew(false);
             setAutoTagging(false);
             setSavingEvent(false);
@@ -2790,7 +2804,7 @@ export default function VideoSyncPlayer({
               <button onClick={togglePlay}>{isPlaying ? "Pause" : "Play"}</button>
               <button onClick={() => toggleSubjective("near_climax")}>{subjective.episodes.some(e => e.end_s == null && e.kind !== "climax") ? "End near climax (N)" : "Start near climax (N)"}</button>
               <button onClick={() => toggleSubjective("climax")}>{subjective.episodes.some(e => e.end_s == null && e.kind === "climax") ? "End climax (C)" : "Start climax (C)"}</button>
-              <button onClick={() => telemetryWindow.target.dispatchEvent(new telemetryWindow.target.KeyboardEvent("keydown", {code:"KeyS",bubbles:true}))}>Annotate (S)</button>
+              <button onClick={() => telemetryWindow.target.dispatchEvent(new telemetryWindow.target.KeyboardEvent("keydown", {code:"KeyM",bubbles:true}))}>Annotate (M)</button>
               <button onClick={toggleMonitorImmersive}>Fullscreen (F)</button>
               <button onClick={telemetryWindow.close}>Single window</button>
               <span role="status">{subjective.error || (subjective.saving ? "Saving episode..." : "")}</span>
@@ -2990,6 +3004,13 @@ export default function VideoSyncPlayer({
         onOpenChange={handleAnnotationOpenChange}
       >
         <DialogContent
+          onKeyDownCapture={event=>{
+            if(event.target.closest('[data-anatomy-dialog]')||event.isComposing||event.repeat||event.ctrlKey||event.metaKey||event.altKey)return;
+            const code=videoShortcutCode(event),typing=['INPUT','TEXTAREA','SELECT'].includes(event.target.tagName);
+            if(code==='KeyM'&&(!typing||['requesting','listening','transcribing'].includes(dialogMicrophone.current?.phase))){event.preventDefault();event.stopPropagation();void toggleListening();}
+            if(event.key==='Enter'&&!event.shiftKey&&event.target.tagName==='TEXTAREA'){event.preventDefault();event.stopPropagation();void submitAnnotation();}
+          }}
+          data-dictation-phase={dictationPhase}
           foreignWindowOpen={addingNew}
           onForeignClose={() => handleAnnotationOpenChange(false)}
           foreignWindowLabel={`New Event at ${fmtMmSs(playheadS)}`}
@@ -3030,10 +3051,10 @@ export default function VideoSyncPlayer({
                 autoFocus
                 value={newNote}
                 onChange={(e) => {
-                  setNewNote(e.target.value);
+                  latestNewNoteRef.current=e.target.value;setNewNote(e.target.value);
                   setAutoTagError("");
                 }}
-                onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); if (newNote.trim() && !savingEvent) commitAdd({ resume: true }); } }}
+                onKeyDown={event=>{if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();void submitAnnotation();}}}
                 placeholder="Describe the event… or tap mic to dictate"
                 rows={3}
                 className="flex-1 text-sm bg-background border border-border rounded px-3 py-2 resize-none"
@@ -3052,7 +3073,7 @@ export default function VideoSyncPlayer({
             </div>
             {isListening&&<div role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
               <meter min="0" max="1" value={dictationLevel} aria-label="Microphone input level" className="h-3 w-20"/>
-              Listening · text updates every few seconds
+              {dictationPhase==='requesting'?'Opening microphone…':'Listening · M stops · text updates as speech arrives'}
             </div>}
             <div className="rounded-lg border border-border bg-muted/25 px-3 py-2">
               <div className="flex items-center justify-between gap-2">
@@ -3096,7 +3117,7 @@ export default function VideoSyncPlayer({
             {isListening && (
               <p className="text-[10px] flex items-center gap-1.5 text-destructive">
                 <span className="w-1.5 h-1.5 rounded-full bg-destructive animate-pulse inline-block shrink-0" />
-                Recording, tap mic to stop and transcribe
+                M or the microphone button stops dictation
               </p>
             )}
             {!isListening && interimText && (
@@ -3113,8 +3134,8 @@ export default function VideoSyncPlayer({
                 <X className="w-3 h-3" /> Cancel
               </button>
               <button
-                onClick={() => commitAdd({ resume: true })}
-                disabled={!newNote.trim() || savingEvent || isListening || Boolean(interimText)}
+                onClick={()=>void submitAnnotation()}
+                disabled={savingEvent||(!newNote.trim()&&!isListening&&!interimText)}
                 className="flex items-center justify-center gap-1 text-xs px-3 py-2 rounded-lg bg-primary text-primary-foreground font-medium disabled:opacity-50"
               >
                 {savingEvent || autoTagging ? <span className="w-3 h-3 border-2 border-primary-foreground border-t-transparent rounded-full animate-spin" /> : <Check className="w-3 h-3" />}
@@ -3532,7 +3553,7 @@ export default function VideoSyncPlayer({
                     <span className="max-[950px]:sr-only">Exit Fullscreen</span>
                   </button>
                   <span className="hidden rounded-lg border border-white/10 bg-black/55 px-2.5 py-2 text-[10px] text-white/70 backdrop-blur-sm lg:inline">
-                    Space play/pause | arrows seek | M voice note | S add event
+                    Space play/pause | arrows seek | M annotate / dictate | Enter save
                   </span>
                 </div>
               )}
@@ -3543,7 +3564,7 @@ export default function VideoSyncPlayer({
                       type="button"
                       onClick={() => {
                         showFullscreenControls(2200);
-                        toggleQuickDictation();
+                        openEventEditorRef.current?.(true);
                       }}
                       disabled={quickTranscribing || isListening}
                       className={`pointer-events-auto inline-flex h-12 w-12 items-center justify-center rounded-full border text-white shadow-xl shadow-black/25 transition-transform active:scale-95 disabled:cursor-wait disabled:opacity-70 ${
@@ -3676,7 +3697,7 @@ export default function VideoSyncPlayer({
                     {sttSupported && (
                       <button
                         type="button"
-                        onClick={toggleQuickDictation}
+                        onClick={()=>openEventEditorRef.current?.(true)}
                         disabled={quickTranscribing || isListening}
                         className={`ml-auto inline-flex items-center justify-center rounded-lg border p-2 transition-colors disabled:cursor-wait disabled:opacity-70 max-[950px]:p-1.5 ${
                           quickListening
@@ -3912,7 +3933,7 @@ export default function VideoSyncPlayer({
               {sttSupported && (
                 <button
                   type="button"
-                  onClick={toggleQuickDictation}
+                  onClick={()=>openEventEditorRef.current?.(true)}
                   disabled={quickTranscribing || isListening}
                   className={`flex h-10 w-11 shrink-0 items-center justify-center rounded-xl border transition-colors disabled:cursor-wait disabled:opacity-70 ${
                     quickListening

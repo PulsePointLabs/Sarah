@@ -26,7 +26,7 @@ const DialogOverlay = React.forwardRef(({ className, ...props }, ref) => (
 ))
 DialogOverlay.displayName = DialogPrimitive.Overlay.displayName
 
-function ForeignWindowDialog({ container, className, children, onClose, label }) {
+function ForeignWindowDialog({ container, className, children, onClose, label,contentProps }) {
   const ref = React.useRef(null);
   React.useEffect(() => {
     const dialog = ref.current;
@@ -35,7 +35,7 @@ function ForeignWindowDialog({ container, className, children, onClose, label })
     return () => { if (dialog.open) dialog.close(); };
   }, []);
   return createPortal(
-    <dialog ref={ref} aria-label={label} style={{ margin: 0 }}
+    <dialog {...contentProps} ref={ref} aria-label={label} style={{ margin: 0 }}
       className={cn('fixed z-50 grid gap-4 border bg-background p-6 text-foreground shadow-lg backdrop:bg-black/30', className)}
       onCancel={(event) => { event.preventDefault(); event.stopPropagation(); onClose?.(); }}
       onKeyDown={(event) => event.stopPropagation()}>
@@ -48,7 +48,7 @@ function ForeignWindowDialog({ container, className, children, onClose, label })
 
 const DialogContent = React.forwardRef(({ className, overlayClassName, portalContainer, foreignWindowOpen, onForeignClose, foreignWindowLabel, children, ...props }, ref) => {
   if (foreignWindowOpen !== undefined && portalContainer && portalContainer.ownerDocument !== document) {
-    return foreignWindowOpen ? <ForeignWindowDialog container={portalContainer} className={className} onClose={onForeignClose} label={foreignWindowLabel}>{children}</ForeignWindowDialog> : null;
+    return foreignWindowOpen ? <ForeignWindowDialog container={portalContainer} className={className} onClose={onForeignClose} label={foreignWindowLabel} contentProps={props}>{children}</ForeignWindowDialog> : null;
   }
   return (
   <DialogPortal container={portalContainer}>

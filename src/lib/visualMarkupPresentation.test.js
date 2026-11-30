@@ -1,0 +1,19 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {visualRegion,visualNeighbors,visualToolGuide,readableVisualMetric} from './visualMarkupPresentation.js';
+import {measureVisualShapes,compareVisualAnnotations} from './visualEventAnnotation.js';
+test('body groups distinguish glans, scrotum, soles and toes',()=>{
+  assert.equal(visualRegion({label:'Glans color'}),'Penis / glans');assert.equal(visualRegion({label:'Scrotal lift'}),'Scrotum');assert.equal(visualRegion({aspect:'Skin tone',label:'Left sole'}),'Feet');assert.equal(visualRegion({label:'Toe angle'}),'Toes');
+});
+test('scale and color tools explain the operation rather than just naming it',()=>{
+  assert.match(visualToolGuide('scale')[1],/known length/);assert.match(visualToolGuide('color')[2],/Outline color/);assert.match(visualToolGuide('angle',1)[1],/joint/);
+});
+test('nearest marked neighbors use their own camera and time without modifying events',()=>{
+  const events=[{event_id:'a',time_s:1,visual_annotation:{shapes:[{}],camera:{key:'main'}}},{event_id:'b',time_s:9,visual_annotation:{shapes:[{}],camera:{key:'main'}}},{event_id:'x',time_s:4,visual_annotation:{shapes:[{}],camera:{key:'feet'}}}];
+  assert.deepEqual(visualNeighbors(events,null,5,c=>c.key==='main'),{previous:events[0],next:events[1]});
+});
+test('marked width/height changes are explicit image-plane comparisons',()=>{
+  const base={version:1,camera:{key:'main',path:'same'},frame:{width:100,height:100},shapes:[{id:'r',type:'ellipse',label:'Scrotal width',points:[{x:.1,y:.1},{x:.3,y:.4}]}]};
+  const current={...base,shapes:[{...base.shapes[0],points:[{x:.1,y:.1},{x:.4,y:.5}]}]};base.shapes=measureVisualShapes(base);current.shapes=measureVisualShapes(current);
+  const delta=compareVisualAnnotations(current,base)[0];assert.ok(Math.abs(delta.delta.width_percent-50)<1e-7);assert.match(readableVisualMetric(current.shapes[0],delta),/\+50.0% width/);
+});

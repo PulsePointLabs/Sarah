@@ -19,12 +19,12 @@ const {chromium}=require(path.join(os.homedir(),'.cache/codex-runtimes/codex-pri
  assert.equal(await p.getByLabel('Video playback controls',{exact:true}).evaluate(e=>getComputedStyle(e).opacity),'0');
  assert.equal(await p.locator('[data-camera=composite]').getAttribute('title'),null);
  await p.keyboard.press('h');
- await video.click();await keyOnly('s');const note=p.getByPlaceholder('Describe the event… or tap mic to dictate');await note.waitFor();
+ await video.click();await keyOnly('m');const note=p.getByPlaceholder('Describe the event… or tap mic to dictate');await note.waitFor();
  await note.fill('HF123');await p.keyboard.press('Digit8');await p.keyboard.press('h');assert.equal(await video.evaluate(v=>v.playbackRate),2);assert.ok((await note.inputValue()).includes('8h'));
  await p.getByRole('button',{name:'Cancel',exact:true}).click();
  await p.goto('http://127.0.0.1:5175/capture?display=media');await p.locator('input[type=file][accept="video/*,.wmv"]').setInputFiles('logs/two-angle-test.mp4');
  const live=p.locator('video[src^="blob:"]').first();await live.waitFor();assert.equal(await live.evaluate(v=>v.controls),false);await live.hover();assert.equal(await live.evaluate(v=>v.controls),false);
  await p.getByRole('button',{name:'Player controls',exact:true}).click();assert.equal(await live.evaluate(v=>v.controls),true);
  await p.getByRole('button',{name:'Hide player controls',exact:true}).click();assert.equal(await live.evaluate(v=>v.controls),false);
- assert.deepEqual(errors,[]);console.log('PASS top row/keypad/bracket speeds; Android key-only H/F/S; typing/modifier guards; no video hover tooltip or automatic controls; explicit control restore');
+ assert.deepEqual(errors,[]);console.log('PASS top row/keypad/bracket speeds; Android key-only H/F/M; typing/modifier guards; no video hover tooltip or automatic controls; explicit control restore');
 }finally{await browser.close();}})().catch(e=>{console.error(e);process.exitCode=1;});

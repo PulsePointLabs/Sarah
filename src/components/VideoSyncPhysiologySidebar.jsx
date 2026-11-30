@@ -1,3 +1,4 @@
+import MonitorMetricCard,{MonitorMetricData} from './MonitorMetricCard.jsx';
 import MonitorTrendChart from './MonitorTrendChart.jsx';
 import DocumentChartContainer,{DocumentChartTooltip} from './DocumentChartContainer.jsx';
 import CivetCard from "./CivetCard.jsx";
@@ -85,6 +86,8 @@ function nearestEvidenceRow(rows, seconds) {
 }
 
 function MetricCard({ icon: Icon, label, value, unit, detail, tone, compact = false, change }) {
+  const scope=useContext(VideoOverlayPreferenceScope);
+  if(scope&&!String(scope).startsWith('dashboard-'))return <MonitorMetricCard icon={Icon} label={label} value={value} unit={unit} detail={detail} change={change}/>;
   return (
     <div title={`${label}: ${value} ${unit || ''} · ${detail}${change ? ` · ${change.text || change.delta} ${unit || ''} / ${change.label || '10s'}` : ''}`} style={change?.delta ? { backgroundColor: change.delta > 0 ? "rgba(251,146,60,0.09)" : "rgba(56,189,248,0.09)", transition: "background-color 300ms" } : undefined} className={`telemetry-metric-card rounded-xl border border-border bg-background/70 shadow-sm ${compact ? "p-1.5" : "p-3"}`}>
       <div className="flex items-center gap-1.5 text-[9px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
@@ -296,7 +299,7 @@ export default function VideoSyncPhysiologySidebar({
   );
 
   return (
-    <VideoTelemetryOverlays controller={overlays} resizable={resizable} dashboard={dashboard} overlayEntries={[
+    <MonitorMetricData.Provider value={{rows:normalizedRows,playheadS,currentBp,bloodPressureReadings,pulseOxReadings}}><VideoTelemetryOverlays controller={overlays} resizable={resizable} dashboard={dashboard} overlayEntries={[
       {id:'civet',label:'Pelvic response',child:civet?.rows?.length>0?<CivetCard rows={civet.rows} analysis={civet.analysis} sessionId={civet.sessionId} markers={[{t:phaseSession?.climax_offset_s,label:"Manual climax"}]} playheadS={playheadS} onSeek={onSeek} onPlay={onPlay} compact windowSeconds={zoomWindow}/>:<SavedSensorState label="Pressure" state={civet}/>},
       {id:'howl',label:'Howl timeline',child:howl?.rows?.length>0?<HowlTimelineCard rows={howl.rows} error={howl.error} onRetry={howl.retry} compact playheadS={playheadS} xDomain={safeDomain} onSeek={onSeek}/>:<SavedSensorState label="Howl" state={howl}/>},
     ]}>
@@ -533,6 +536,6 @@ export default function VideoSyncPhysiologySidebar({
         </div>
       ) : null}
     </section>
-    </VideoTelemetryOverlays>
+    </VideoTelemetryOverlays></MonitorMetricData.Provider>
   );
 }

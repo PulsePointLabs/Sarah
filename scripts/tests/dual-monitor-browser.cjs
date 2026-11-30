@@ -28,7 +28,7 @@ catch { playwright = require(path.join(os.homedir(), '.cache/codex-runtimes/code
     const opened = context.waitForEvent('page');
     await page.getByRole('button', {name:'Dual monitors',exact:true}).click();
     const monitor = await opened; monitor.on('pageerror', e => errors.push(e.message));
-    await monitor.getByRole('button', {name:'Annotate (S)'}).waitFor();
+    await monitor.getByRole('button', {name:'Annotate (M)'}).waitFor();
     const videoElement = page.locator('video:visible').first();
     const unzoomedBox = await videoElement.boundingBox();
     await page.keyboard.press('+');
@@ -73,7 +73,7 @@ catch { playwright = require(path.join(os.homedir(), '.cache/codex-runtimes/code
     }
     // Open from the video window, then type without ever focusing a locator.
     await page.bringToFront();
-    await page.keyboard.press('s');
+    await page.keyboard.press('m');
     await monitor.getByRole('dialog').waitFor();
     const note = monitor.getByRole('dialog').locator('textarea');
     assert.equal(await note.evaluate(el=>el.ownerDocument.activeElement===el),true);
@@ -87,7 +87,7 @@ catch { playwright = require(path.join(os.homedir(), '.cache/codex-runtimes/code
     await monitor.keyboard.press('Shift+Tab');
     assert.equal(await note.evaluate(el=>el.ownerDocument.activeElement===el),true);
     await monitor.getByRole('button',{name:'Cancel',exact:true}).click();
-    await monitor.keyboard.press('s');
+    await monitor.keyboard.press('m');
     await monitor.getByRole('dialog').waitFor();
     assert.equal(await note.evaluate(el=>el.ownerDocument.activeElement===el),true);
     await monitor.keyboard.press('ControlOrMeta+A');
