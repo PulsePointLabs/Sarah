@@ -1,18 +1,24 @@
+import {inspectReviewAudio,formatReviewDictation} from './reviewDictation.js';
 // One owner for the annotation microphone. Permission, capture and transcription
 // have separate states; canceled generations can never modify another draft.
-export function createReviewMicrophone({getUserMedia,createRecorder,transcribe,onText,onState,onLevel=()=>{},createMeter,previewMs=1500}){
+export function createReviewMicrophone({getUserMedia,createRecorder,transcribe,onText,onState,onLevel=()=>{},createMeter,inspectAudio=inspectReviewAudio,previewMs=850}){
   let generation=0,phase='idle',session=null;
   const state=(next,message='')=>{phase=next;onState(next,message);};
   const release=s=>{if(!s)return;clearInterval(s.timer);s.disposeMeter?.();s.disposeMeter=null;s.stream?.getTracks().forEach(track=>track.stop());};
   const current=s=>s&&s.id===generation;
   const apply=(s,text)=>{if(current(s)&&text){onText(text,s.last);s.last=text;}};
+  const recognize=async(s,blob,final=false)=>{
+    if(await inspectAudio(blob)===false)return '';
+    if(!current(s))return '';
+    return formatReviewDictation(await transcribe(blob,s.mime),{final});
+  };
   const finish=async s=>{
     if(s.finishing)return;s.finishing=true;release(s);
     if(!current(s)){s.resolve('');return;}
     state('transcribing');
     try{if(!current(s))return;
       const blob=new Blob(s.chunks,{type:s.mime});
-      const text=blob.size?await transcribe(blob,s.mime):'';
+      const text=blob.size?await recognize(s,blob,true):'';
       if(!current(s))return;
       apply(s,text);state('idle',text||s.last?'':'No clear speech received. Check the microphone input or type your note.');s.resolve(text||s.last);
     }catch(error){if(current(s)){state('error',error.message||'Could not transcribe. Your note is kept.');s.resolve(s.last);}}
@@ -22,7 +28,7 @@ export function createReviewMicrophone({getUserMedia,createRecorder,transcribe,o
     get phase(){return phase;},
     async start(){
       if(['requesting','listening','transcribing'].includes(phase))return;
-      const s={id:++generation,chunks:[],last:'',preview:null,finishing:false};session=s;
+      const s={id:++generation,chunks:[],last:'',preview:null,finishing:false,previewSize:0};session=s;
       s.done=new Promise(resolve=>{s.resolve=resolve;});state('requesting');
       try{
         s.stream=await getUserMedia();if(!current(s)){release(s);return;}
@@ -33,9 +39,10 @@ export function createReviewMicrophone({getUserMedia,createRecorder,transcribe,o
         try{s.disposeMeter=createMeter?.(s.stream,value=>{if(current(s))onLevel(value);});}catch{/* Metering must never block capture. */}
         s.recorder.start(400);state('listening');
         s.timer=setInterval(()=>{
-          if(!current(s)||phase!=='listening'||s.preview||!s.chunks.length)return;
+          if(!current(s)||phase!=='listening'||s.preview||!s.chunks.length||s.previewSize===s.chunks.length)return;
+          s.previewSize=s.chunks.length;
           const blob=new Blob(s.chunks,{type:s.mime});
-          s.preview=transcribe(blob,s.mime).then(text=>{if(current(s)&&phase==='listening')apply(s,text);}).catch(()=>{}).finally(()=>{s.preview=null;});
+          s.preview=recognize(s,blob).then(text=>{if(current(s)&&phase==='listening')apply(s,text);}).catch(()=>{}).finally(()=>{s.preview=null;});
         },previewMs);
       }catch(error){release(s);if(current(s)){state('error',error.message||'Microphone access failed.');s.resolve('');}}
     },

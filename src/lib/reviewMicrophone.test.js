@@ -27,3 +27,13 @@ test('cancel during final transcription ignores a late result and settles stop',
 test('meter exceptions are optional and cannot strand the mic',async()=>{
   const f=fixture({createMeter:()=>{throw Error('meter unavailable');}});await f.mic.start();assert.equal(f.mic.phase,'listening');await f.mic.stop();assert.equal(f.track.readyState,'ended');
 });
+
+test('silence is checked from the recording and never transcribes or inserts You',async()=>{
+ let requests=0;const f=fixture({inspectAudio:async()=>false,transcribe:async()=>{requests++;return 'You.';}});
+ await f.mic.start();await new Promise(resolve=>setTimeout(resolve,12));await f.mic.stop();
+ assert.equal(requests,0);assert.deepEqual(f.texts,[]);assert.equal(f.mic.phase,'idle');
+});
+test('unsupported decoding falls through and final notes are capitalized and punctuated',async()=>{
+ const f=fixture({inspectAudio:async()=>null,transcribe:async()=> 'left toes flexed'});await f.mic.start();await f.mic.stop();
+ assert.equal(f.texts.at(-1),'Left toes flexed.');
+});

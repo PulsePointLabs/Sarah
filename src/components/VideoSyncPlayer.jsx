@@ -1,3 +1,5 @@
+import {useReviewDisplayBack} from '../hooks/useReviewDisplayBack.js';
+import {createVideoPlaybackBuffer} from '../lib/videoPlaybackBuffer.js';
 import {buildSarahPersonalityPrompt,readSarahPersonalitySettings} from '../utils/sarahPersonality.js';
 import {createReviewMicrophone,reviewMicrophoneMeter} from '../lib/reviewMicrophone.js';
 import VideoReviewDisplayControls from './VideoReviewDisplayControls.jsx';
@@ -867,6 +869,10 @@ export default function VideoSyncPlayer({
   const [playerWidth, setPlayerWidth] = useState(66);
   const [telemetryDisplayMode, setTelemetryDisplayMode] = useState("sidebar");
   const [fullTelemetryView, setFullTelemetryView] = useState(false);
+  const playbackBufferRef = useRef(null);
+  const [playbackBuffer, setPlaybackBuffer] = useState({waiting:false});
+  const pauseReviewVideo = useCallback(() => { playbackBufferRef.current?.pause(); videoRef.current?.pause(); }, []);
+
   useEffect(() => { if (!fullTelemetryView) selectView(activeFeedKey); }, [fullTelemetryView, activeFeedKey]);
   const telemetryWindow = useTelemetryWindow();
   const telemetryOverlays = useVideoTelemetryOverlays();
@@ -1453,7 +1459,7 @@ export default function VideoSyncPlayer({
   const startSpeechRecording = useCallback(async (mode) => {
     if(mode==='dialog'){
       if(!dialogMicrophone.current)dialogMicrophone.current=createReviewMicrophone({
-        getUserMedia:()=>navigator.mediaDevices.getUserMedia({audio:true}),
+        getUserMedia:()=>navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}}),
         createRecorder:stream=>new MediaRecorder(stream,{mimeType:MediaRecorder.isTypeSupported('audio/webm;codecs=opus')?'audio/webm;codecs=opus':MediaRecorder.isTypeSupported('audio/webm')?'audio/webm':'audio/ogg'}),
         transcribe:transcribeAudio,createMeter:reviewMicrophoneMeter,onLevel:setDictationLevel,
         onText:(text,previous)=>{const next=mergeReviewDictation(latestNewNoteRef.current,previous,text);latestNewNoteRef.current=next;setNewNote(next);},
@@ -1587,7 +1593,7 @@ export default function VideoSyncPlayer({
       resume: !!video && !video.paused,
       feed: { ...selectedAnnotationFeedRef.current },
     };
-    video?.pause();
+    pauseReviewVideo();
     pulseHaptic(15);
     try {
       await startSpeechRecording("quick");
@@ -1731,7 +1737,7 @@ export default function VideoSyncPlayer({
   const startAddAtPlayhead = () => {
     setNewVisualAnnotation(null);
     annotationDraftFeedRef.current = { ...selectedAnnotationFeedRef.current };
-    if (videoRef.current && !videoRef.current.paused) videoRef.current.pause();
+    pauseReviewVideo();
     pulseHaptic(15);
     setNewMin(String(Math.floor(playheadS / 60)));
     setNewSec(String(Math.round(playheadS % 60)));
@@ -1897,7 +1903,7 @@ ${current.prompt}${prior.prompt?`\nCOMPARISON FRAME:\n${prior.prompt}`:''}${foll
     const nextOffset = Number(feed.timelineOffsetSeconds) || 0;
     pendingMasterTimeRef.current = sessionTimeToMediaTime(preservedSessionTime, nextOffset);
     resumeAfterFeedSwitchRef.current = Boolean(currentVideo && !currentVideo.paused);
-    currentVideo?.pause();
+    pauseReviewVideo();
     setPlayheadS(preservedSessionTime);
     setVideoOffset(nextOffset);
     setActiveFeedKey(key);
@@ -2069,6 +2075,14 @@ ${current.prompt}${prior.prompt?`\nCOMPARISON FRAME:\n${prior.prompt}`:''}${foll
     if (removedUrl) URL.revokeObjectURL(removedUrl);
     if (remaining.length <= 1) setVideoLayout("single");
   };
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    const controller = createVideoPlaybackBuffer(video, {onState:setPlaybackBuffer});
+    playbackBufferRef.current = controller;
+    return () => { controller.dispose(); if(playbackBufferRef.current===controller)playbackBufferRef.current=null; };
+  }, [videoSrc, fullTelemetryView, cameraLayout, activeFeedKey]);
 
   // Sync video → playhead
   const handleTimeUpdate = useCallback(() => {
@@ -2389,7 +2403,7 @@ ${current.prompt}${prior.prompt?`\nCOMPARISON FRAME:\n${prior.prompt}`:''}${foll
       if (code === "Space" && !inInput) {
         e.preventDefault();
         if (videoRef.current) {
-          videoRef.current.paused ? videoRef.current.play() : videoRef.current.pause();
+          playbackBufferRef.current ? playbackBufferRef.current.toggle() : videoRef.current.paused ? videoRef.current.play() : pauseReviewVideo();
         }
       }
 
@@ -2402,7 +2416,7 @@ ${current.prompt}${prior.prompt?`\nCOMPARISON FRAME:\n${prior.prompt}`:''}${foll
           : 0;
         if (measuredFps >= 10 && measuredFps <= 120) frameDurationRef.current = 1 / measuredFps;
         const jumpS = e.ctrlKey ? 5 : fullTelemetryView ? frameDurationRef.current : (e.shiftKey ? 30 : 5);
-        if (fullTelemetryView && !e.ctrlKey && !videoRef.current.paused) videoRef.current.pause();
+        if (fullTelemetryView && !e.ctrlKey) pauseReviewVideo();
         setSynchronizedVideoTime(Math.max(0, Math.min(videoDuration || Infinity, videoRef.current.currentTime + (direction * jumpS))));
       }
 
@@ -2447,7 +2461,7 @@ ${current.prompt}${prior.prompt?`\nCOMPARISON FRAME:\n${prior.prompt}`:''}${foll
     const v = videoRef.current;
     if (!v) return;
     pulseHaptic(10);
-    if (v.paused) v.play(); else v.pause();
+    if (playbackBufferRef.current) playbackBufferRef.current.toggle(); else if (v.paused) void v.play().catch(() => {}); else v.pause();
   };
 
   const stepFrames = (seconds) => {
@@ -2460,7 +2474,7 @@ ${current.prompt}${prior.prompt?`\nCOMPARISON FRAME:\n${prior.prompt}`:''}${foll
   const stepOneFrame = (direction) => {
     const v = videoRef.current;
     if (!v) return;
-    if (!v.paused) v.pause();
+    pauseReviewVideo();
     const quality = v.getVideoPlaybackQuality?.();
     const measuredFps = quality?.totalVideoFrames > 10 && v.currentTime > 0.5
       ? quality.totalVideoFrames / v.currentTime
@@ -2474,7 +2488,7 @@ ${current.prompt}${prior.prompt?`\nCOMPARISON FRAME:\n${prior.prompt}`:''}${foll
     const video = videoRef.current;
     if (video) {
       pendingMasterTimeRef.current = video.currentTime;
-      video.pause();
+      pauseReviewVideo();
     }
     setFullTelemetryView(true);
   };
@@ -2488,17 +2502,33 @@ ${current.prompt}${prior.prompt?`\nCOMPARISON FRAME:\n${prior.prompt}`:''}${foll
     const video = videoRef.current;
     if (video) {
       pendingMasterTimeRef.current = video.currentTime;
-      video.pause();
+      pauseReviewVideo();
     }
     setFullTelemetryView(false);
   };
+
+  useReviewDisplayBack({active:fullTelemetryView, targetWindow:telemetryWindow.target, onBack:() => {
+    if (addingNew) { handleAnnotationOpenChange(false); return true; }
+    if (monitorImmersive) {
+      setMonitorImmersive(false);
+      const doc=telemetryWindow.target?.document;
+      if(doc?.fullscreenElement)void doc.exitFullscreen?.().catch(()=>{});
+      return true;
+    }
+    if (videoControlsHidden || telemetryFocus || document.fullscreenElement) {
+      setVideoControlsHidden(false); setTelemetryFocus(false); setPlaybackControlsRevealed(false);
+      if(document.fullscreenElement)void document.exitFullscreen?.().catch(()=>{});
+      return true;
+    }
+    closeFullTelemetryView(); return false;
+  }});
 
   const openSnapshotInFullTelemetry = useCallback((snapshot) => {
     const sessionTime = Math.max(0, Number(snapshot?.time_s) || 0);
     const requestedFeedKey = snapshotCameraKey(snapshot);
     const requestedFeed = videoFeeds[requestedFeedKey];
     const currentVideo = videoRef.current;
-    currentVideo?.pause();
+    pauseReviewVideo();
 
     if (requestedFeed?.src) {
       const nextOffset = Number(requestedFeed.timelineOffsetSeconds) || 0;
@@ -2570,7 +2600,7 @@ ${current.prompt}${prior.prompt?`\nCOMPARISON FRAME:\n${prior.prompt}`:''}${foll
     const feed = match?.[1];
     if (!feed?.src) { showQuickNotice("Load this episode's source camera to view its start.", "error"); return; }
     const nextOffset = Number(feed.timelineOffsetSeconds) || 0;
-    videoRef.current?.pause();
+    pauseReviewVideo();
     if (activeFeedKey !== feedKey) {
       pendingMasterTimeRef.current = sessionTimeToMediaTime(episode.start_s, nextOffset);
       setActiveFeedKey(feedKey); setVideoOffset(nextOffset); setVideoSrc(feed.src); setPlayheadS(episode.start_s);
@@ -2801,7 +2831,7 @@ ${current.prompt}${prior.prompt?`\nCOMPARISON FRAME:\n${prior.prompt}`:''}${foll
             <VideoPhaseVoice controller={playbackPhaseVoice} />
             {telemetryWindow.target && <div className="monitor-toolbar">
               <strong className="text-primary">Telemetry | {fmtMmSs(playheadS)}</strong>
-              <button onClick={togglePlay}>{isPlaying ? "Pause" : "Play"}</button>
+              <button onClick={togglePlay}>{(isPlaying || playbackBuffer.waiting) ? "Pause" : "Play"}</button>
               <button onClick={() => toggleSubjective("near_climax")}>{subjective.episodes.some(e => e.end_s == null && e.kind !== "climax") ? "End near climax (N)" : "Start near climax (N)"}</button>
               <button onClick={() => toggleSubjective("climax")}>{subjective.episodes.some(e => e.end_s == null && e.kind === "climax") ? "End climax (C)" : "Start climax (C)"}</button>
               <button onClick={() => telemetryWindow.target.dispatchEvent(new telemetryWindow.target.KeyboardEvent("keydown", {code:"KeyM",bubbles:true}))}>Annotate (M)</button>
@@ -2838,7 +2868,7 @@ ${current.prompt}${prior.prompt?`\nCOMPARISON FRAME:\n${prior.prompt}`:''}${foll
                 phaseSession={session}
                 physiologicalLoad={isExploration}
                 subjectiveEpisodes={subjective.episodes}
-                onEpisodeEdit={editSubjective} onEpisodeEditStart={() => videoRef.current?.pause()}
+                onEpisodeEdit={editSubjective} onEpisodeEditStart={pauseReviewVideo}
               />
             </div>
             {telemetryWindow.target && <div className="monitor-events">{[{label:'Current event',entry:fullTelemetryEvents.current},{label:'Upcoming event',entry:fullTelemetryEvents.upcoming}].map(({label,entry})=><VideoEventContextCard key={label} label={label} entry={entry} rows={timelineRows} onSeek={({ev,i})=>seekToEvent(ev,i)} onVisualOpen={openVisualMarkup}/>)}</div>}
@@ -2847,6 +2877,10 @@ ${current.prompt}${prior.prompt?`\nCOMPARISON FRAME:\n${prior.prompt}`:''}${foll
 
   return (
     <div className="bg-card rounded-xl border border-border overflow-hidden">
+      {playbackBuffer.waiting && createPortal(<div role="status" aria-label="Playback buffering" className="dark fixed bottom-4 left-1/2 z-[11900] flex -translate-x-1/2 items-center gap-3 rounded-lg border border-primary/40 bg-card/95 px-3 py-2 text-sm shadow-lg">
+        <span>Buffering for {playbackBuffer.rate}× · {Math.floor(playbackBuffer.ahead || 0)}/{Math.ceil(playbackBuffer.target || 0)} s</span>
+        <button type="button" className="rounded border border-border px-2 py-1" onClick={pauseReviewVideo}>Pause</button>
+      </div>, document.fullscreenElement || document.body)}
       {fullTelemetryView && typeof document !== "undefined" && createPortal(
         <div ref={fullTelemetryRootRef} className="dark fixed inset-0 z-[11000] grid h-[100svh] w-screen gap-1 overflow-hidden bg-background p-2 text-foreground"
           style={{ padding: videoOnly ? 0 : undefined, gridTemplateColumns: videoOnly || telemetryWindow.target || telemetryViewport < 800 ? "minmax(0,1fr)" : `minmax(0,1fr) 6px ${telemetrySidebarWidth}px`, gridTemplateRows: !videoOnly && !telemetryWindow.target && telemetryViewport < 800 ? "minmax(220px,45%) minmax(0,1fr)" : undefined }}>
@@ -2921,7 +2955,7 @@ ${current.prompt}${prior.prompt?`\nCOMPARISON FRAME:\n${prior.prompt}`:''}${foll
                 <button type="button" onClick={() => stepFrames(-5)} className="rounded-md bg-muted p-1.5 text-[9px] font-bold" title="Back 5 seconds">-5s</button>
                 <button type="button" onClick={() => stepOneFrame(-1)} className="rounded-md border border-primary/25 bg-primary/10 p-1.5 text-primary" title="Previous frame (Left Arrow)"><ChevronLeft className="h-3.5 w-3.5" /></button>
                 <button type="button" onClick={togglePlay} className="inline-flex min-w-20 items-center justify-center gap-1 rounded-md bg-primary px-3 py-1.5 text-[10px] font-semibold text-primary-foreground">
-                  {isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />} {isPlaying ? "Pause" : "Play"}
+                  {(isPlaying || playbackBuffer.waiting) ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />} {(isPlaying || playbackBuffer.waiting) ? "Pause" : "Play"}
                 </button>
                 <button type="button" onClick={() => stepOneFrame(1)} className="rounded-md border border-primary/25 bg-primary/10 p-1.5 text-primary" title="Next frame (Right Arrow)"><ChevronRight className="h-3.5 w-3.5" /></button>
                 <button type="button" onClick={() => stepFrames(5)} className="rounded-md bg-muted p-1.5 text-[9px] font-bold" title="Forward 5 seconds">+5s</button>
@@ -3233,6 +3267,8 @@ ${current.prompt}${prior.prompt?`\nCOMPARISON FRAME:\n${prior.prompt}`:''}${foll
           </div>
           {feedsExpanded && (
           <>
+
+
           {loadedFeeds.length > 1 && (
             <div className="inline-flex rounded-lg border border-border bg-background p-1">
               <button
@@ -3438,6 +3474,7 @@ ${current.prompt}${prior.prompt?`\nCOMPARISON FRAME:\n${prior.prompt}`:''}${foll
                         ? videoRef
                         : (element) => { videoFeedRefs.current[feed.key] = element; }}
                       src={feed.src}
+                      preload="auto"
                       muted={!isMaster}
                       className="h-full w-full object-contain cursor-pointer"
                       style={isMaster ? videoViewStyle : undefined}
@@ -3675,8 +3712,8 @@ ${current.prompt}${prior.prompt?`\nCOMPARISON FRAME:\n${prior.prompt}`:''}${foll
                       <ChevronLeft className="h-4 w-4" />
                     </button>
                     <button type="button" onClick={togglePlay} className="inline-flex min-w-28 items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground hover:bg-primary/90 max-[950px]:min-w-20 max-[950px]:px-3 max-[950px]:py-1.5">
-                      {isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
-                      <span>{isPlaying ? "Pause" : "Play"}</span>
+                      {(isPlaying || playbackBuffer.waiting) ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+                      <span>{(isPlaying || playbackBuffer.waiting) ? "Pause" : "Play"}</span>
                     </button>
                     <button type="button" onClick={() => stepFrames(5)} className="rounded-lg bg-white/10 p-2 hover:bg-white/20 max-[950px]:p-1.5" title="Forward 5 seconds">
                       <ChevronRight className="h-4 w-4" />
@@ -3896,8 +3933,8 @@ ${current.prompt}${prior.prompt?`\nCOMPARISON FRAME:\n${prior.prompt}`:''}${foll
                 <ChevronLeft className="w-4 h-4" />
               </button>
               <button onClick={togglePlay} className="flex-1 flex items-center justify-center gap-2 h-9 rounded-lg bg-primary text-primary-foreground font-medium text-sm transition-colors hover:bg-primary/90">
-                {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
-                {isPlaying ? "Pause" : "Play"}
+                {(isPlaying || playbackBuffer.waiting) ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
+                {(isPlaying || playbackBuffer.waiting) ? "Pause" : "Play"}
               </button>
               <button onClick={() => stepFrames(5)} className="p-1.5 rounded-lg bg-muted hover:bg-muted/70 transition-colors" title="+5s">
                 <ChevronRight className="w-4 h-4" />
@@ -4055,7 +4092,7 @@ ${current.prompt}${prior.prompt?`\nCOMPARISON FRAME:\n${prior.prompt}`:''}${foll
                 pulseOxReadings={pulseOxReadings}
                 civet={civet}
                 subjectiveEpisodes={subjective.episodes}
-                onEpisodeEdit={editSubjective} onEpisodeEditStart={() => videoRef.current?.pause()}
+                onEpisodeEdit={editSubjective} onEpisodeEditStart={pauseReviewVideo}
               />
             )}
 

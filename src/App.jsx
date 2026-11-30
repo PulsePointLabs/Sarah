@@ -118,6 +118,8 @@ const AuthenticatedApp = () => {
       .then(({ App: CapacitorApp }) => {
         if (!active || !CapacitorApp?.addListener) return;
         return CapacitorApp.addListener('backButton', async ({ canGoBack } = {}) => {
+          if (!window.dispatchEvent(new Event('sarah:display-back', {cancelable:true}))) return;
+
           if (document.fullscreenElement) {
             await document.exitFullscreen?.();
             return;
