@@ -1,7 +1,7 @@
 export const BUILD_INFO = {
   "appName": "Sarah",
-  "version": "0.1.322",
-  "commit": "9e451ba",
-  "commitMessage": "Fix masked sensor overlays and port Monitor graphs with accessible display controls",
-  "builtAt": "2026-11-28T10:58:10.092Z"
+  "version": "0.1.323",
+  "commit": "4d7e31a",
+  "commitMessage": "Fix annotation microphone ownership and clarify visual observations with adaptive metric overlays",
+  "builtAt": "2026-11-30T01:02:09.902Z"
 };
