@@ -34,10 +34,11 @@ function ForeignWindowDialog({ container, className, children, onClose, label,co
     (dialog.querySelector('[autofocus]') || dialog.querySelector('textarea') || dialog.querySelector('input, button'))?.focus();
     return () => { if (dialog.open) dialog.close(); };
   }, []);
+  const forwarded={...contentProps};delete forwarded.onEscapeKeyDown;
   return createPortal(
-    <dialog {...contentProps} ref={ref} aria-label={label} style={{ margin: 0 }}
+    <dialog {...forwarded} ref={ref} aria-label={label} style={{ margin: 0 }}
       className={cn('fixed z-50 grid gap-4 border bg-background p-6 text-foreground shadow-lg backdrop:bg-black/30', className)}
-      onCancel={(event) => { event.preventDefault(); event.stopPropagation(); onClose?.(); }}
+      onCancel={(event) => { event.preventDefault(); event.stopPropagation(); if(event.target===event.currentTarget)onClose?.(); }}
       onKeyDown={(event) => event.stopPropagation()}>
       {children}
       <button type="button" onClick={onClose} className="absolute right-4 top-4 rounded-sm opacity-70 hover:opacity-100" aria-label="Close">

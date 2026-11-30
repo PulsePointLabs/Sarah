@@ -1,3 +1,5 @@
+import {civetAt} from '../lib/civet.js';
+import {howlAt,howlTimeline} from '../lib/howlTimeline.js';
 import MonitorMetricCard,{MonitorMetricData} from './MonitorMetricCard.jsx';
 import MonitorTrendChart from './MonitorTrendChart.jsx';
 import DocumentChartContainer,{DocumentChartTooltip} from './DocumentChartContainer.jsx';
@@ -111,7 +113,7 @@ function TrendChart({ readable = false, rows, lines, playheadS, xDomain, onSeek,
   const overlay=useContext(VideoOverlayPreferenceScope);
   if(overlay)lines=lines.map(line=>({...line,color:({hr:'#34e37e',rmssd:'#ffd43b',sdnn:'#38c8ff'})[line.key]||line.color}));
   const safePlayheadS = numberOrNull(playheadS);
-  if(overlay&&!rightAxis)return <div className={`${compact?"min-h-0 flex-1":"h-40"} w-full`}><MonitorTrendChart rows={rows} lines={lines.filter(line=>line.key!=='smoothed')} xDomain={xDomain} playheadS={playheadS} onSeek={onSeek} phaseBands={phaseBands} subjectiveEpisodes={subjectiveEpisodes} onEpisodeEdit={onEpisodeEdit} onEpisodeEditStart={onEpisodeEditStart} onEpisodePreview={onEpisodePreview}/></div>;
+  if(overlay&&!rightAxis)return <div className={`${compact?"min-h-0 flex-1":"h-40"} w-full`}><MonitorTrendChart rows={rows} lines={lines.filter(line=>rows.some(row=>Number.isFinite(row[line.key])))} xDomain={xDomain} playheadS={playheadS} onSeek={onSeek} phaseBands={phaseBands} subjectiveEpisodes={subjectiveEpisodes} onEpisodeEdit={onEpisodeEdit} onEpisodeEditStart={onEpisodeEditStart} onEpisodePreview={onEpisodePreview}/></div>;
 
   return (
     <div className={`${compact ? "min-h-0 flex-1" : "h-40"} w-full`}>
@@ -231,20 +233,20 @@ export default function VideoSyncPhysiologySidebar({
   const [showPhaseBands, setShowPhaseBands] = useOverlayCardSetting('cardiac.phaseBands',true,Boolean(overlays));
   const phaseModel = useMemo(() => phaseSession ? (physiologicalLoad ? buildLoadEvidence(timelineRows) : buildPhaseEvidence(timelineRows, civet?.rows)) : null, [timelineRows, phaseSession, physiologicalLoad, civet?.rows]);
   const phaseBands = useMemo(() => (physiologicalLoad ? loadBandsFromPoints : phaseBandsFromPoints)(phaseModel?.points || []), [phaseModel, physiologicalLoad]);
-  const normalizedRows = useMemo(() => timelineRows
+  const normalizedRows = useMemo(() => {const evidenceByTime=new Map((phaseModel?.points||[]).map(point=>[point.t,point]));return timelineRows
     .map((row) => ({
       ...row,
       t: numberOrNull(row.time_offset_s),
       hr: positiveOrNull(row.hr),
-      smoothed: positiveOrNull(row.hr_smoothed),
-      baseline: positiveOrNull(row.baseline_hr),
+      smoothed: positiveOrNull(row.hr_smoothed)??positiveOrNull(evidenceByTime.get(Number(row.time_offset_s))?.smooth),
+      baseline: positiveOrNull(row.baseline_hr)??positiveOrNull(evidenceByTime.get(Number(row.time_offset_s))?.baseline),
       rmssd: positiveOrNull(row.hrv_rmssd_ms),
       sdnn: positiveOrNull(row.hrv_sdnn_ms),
       respiration: positiveOrNull(row.respiration_bpm),
-      motion: positiveOrNull(row.motion_dynamic_rms_mg) || positiveOrNull(row.motion_peak_dynamic_mg),
+      motion: numberOrNull(row.motion_dynamic_rms_mg) ?? numberOrNull(row.motion_peak_dynamic_mg),
     }))
     .filter((row) => row.t != null)
-    .sort((left, right) => left.t - right.t), [timelineRows]);
+    .sort((left, right) => left.t - right.t);}, [timelineRows,phaseModel]);
   const safeDomain = useMemo(() => {
     const requestedStart = numberOrNull(xDomain?.[0]);
     const requestedEnd = numberOrNull(xDomain?.[1]);
@@ -268,8 +270,8 @@ export default function VideoSyncPhysiologySidebar({
   const rmssd = positiveOrNull(current?.hrv_rmssd_ms);
   const sdnn = positiveOrNull(current?.hrv_sdnn_ms);
   const respiration = positiveOrNull(current?.respiration_bpm);
-  const motion = positiveOrNull(current?.motion_dynamic_rms_mg)
-    || positiveOrNull(current?.motion_peak_dynamic_mg);
+  const motion = numberOrNull(current?.motion_dynamic_rms_mg)
+    ?? numberOrNull(current?.motion_peak_dynamic_mg);
   const priorReading = (readings) => readings
     .map((reading) => ({ ...reading, t: numberOrNull(reading?.time_offset_s ?? reading?.time_s ?? reading?.t) }))
     .filter((reading) => reading.t != null && reading.t <= playheadS)
@@ -298,12 +300,24 @@ export default function VideoSyncPhysiologySidebar({
     [normalizedRows],
   );
 
+  const recent=normalizedRows.filter(row=>row.t<=playheadS&&playheadS-row.t<=5).at(-1);
+  const howlPoints=useMemo(()=>howlTimeline(howl?.rows||[]),[howl?.rows]);
+  const availability={
+    'metric-heart-rate':recent?.hr!=null,'metric-rmssd':recent?.rmssd!=null,'metric-sdnn':recent?.sdnn!=null,
+    'metric-blood-pressure':bpSystolic!=null&&bpDiastolic!=null,'metric-spo2':spo2!=null,
+    'metric-respiration':recent?.respiration!=null,'metric-chest-motion':recent?.motion!=null,
+    cardiac:visibleRows.some(row=>row.t<=playheadS&&row.hr!=null),autonomic:visibleRows.some(row=>row.t<=playheadS&&(row.rmssd!=null||row.sdnn!=null)),
+    phase:recent?.hr!=null,metrics:Boolean(recent&&(recent.hr!=null||recent.rmssd!=null||recent.sdnn!=null||recent.respiration!=null||recent.motion!=null))||currentBp!=null||currentSpo2!=null,
+    civet:Boolean(civetAt(civet?.rows||[],playheadS)),howl:Boolean(howlAt(howlPoints,playheadS))||howlPoints.some(p=>p.t<=playheadS&&p.connection_state==='command'),
+    respiration:recent?.respiration!=null||recent?.motion!=null,
+  };
   return (
-    <MonitorMetricData.Provider value={{rows:normalizedRows,playheadS,currentBp,bloodPressureReadings,pulseOxReadings}}><VideoTelemetryOverlays controller={overlays} resizable={resizable} dashboard={dashboard} overlayEntries={[
+    <MonitorMetricData.Provider value={{rows:normalizedRows,playheadS,currentBp,bloodPressureReadings,pulseOxReadings}}><VideoTelemetryOverlays controller={overlays} resizable={resizable} dashboard={dashboard} availability={availability} overlayEntries={[
       {id:'civet',label:'Pelvic response',child:civet?.rows?.length>0?<CivetCard rows={civet.rows} analysis={civet.analysis} sessionId={civet.sessionId} markers={[{t:phaseSession?.climax_offset_s,label:"Manual climax"}]} playheadS={playheadS} onSeek={onSeek} onPlay={onPlay} compact windowSeconds={zoomWindow}/>:<SavedSensorState label="Pressure" state={civet}/>},
       {id:'howl',label:'Howl timeline',child:howl?.rows?.length>0?<HowlTimelineCard rows={howl.rows} error={howl.error} onRetry={howl.retry} compact playheadS={playheadS} xDomain={safeDomain} onSeek={onSeek}/>:<SavedSensorState label="Howl" state={howl}/>},
     ]}>
     <section className={`${compact ? "flex h-full min-h-0 flex-col gap-1 overflow-hidden p-2" : "space-y-3 p-3"} rounded-2xl border border-primary/15 bg-gradient-to-b from-primary/[0.055] via-card to-card shadow-sm`}>
+      {(civet?.error||howl?.error)&&<div className="review-data-retry">{[[civet,'Pressure'],[howl,'Howl']].filter(([state])=>state?.error).map(([state,label])=><button key={label} type="button" onClick={state.retry}>{label} data unavailable · Retry</button>)}</div>}
       {(!compact || !resizable) && !dashboard && <div className="flex shrink-0 items-start justify-between gap-3">
         <div>
           <p className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-primary">
@@ -446,8 +460,8 @@ export default function VideoSyncPhysiologySidebar({
             className="text-[8px] text-primary">Phase bands {showPhaseBands ? "on" : "off"}</button>}
           <div className="flex gap-2 text-[8px]">
             <span className="text-primary">HR{overlays&&hr!=null?` ${Math.round(hr)} bpm`:""}</span>
-            {!overlays&&<span className="text-pink-500">Smoothed</span>}
-            <span className="text-slate-500">Baseline</span>
+            {visibleRows.some(row=>Number.isFinite(row.smoothed))&&<span className="text-pink-400">Smoothed HR</span>}
+            {visibleRows.some(row=>Number.isFinite(row.baseline))&&<span className="text-slate-300">HR baseline</span>}
           </div>
         </div>
         {phaseSession && showPhaseBands && <PhaseBandLegend physiologicalLoad={physiologicalLoad} />}
@@ -459,8 +473,8 @@ export default function VideoSyncPhysiologySidebar({
           rows={visibleRows}
           lines={[
             { key: "hr", label: "HR", color: "hsl(var(--primary))" },
-            { key: "smoothed", label: "Smoothed", color: "#ec4899", width: 1.5 },
-            { key: "baseline", label: "Baseline", color: "#64748b", width: 1.25, dash: "4 3" },
+            { key: "smoothed", label: "Smoothed HR", color: "#ec4899", width: 1.5 },
+            { key: "baseline", label: "HR baseline", color: "#64748b", width: 1.25, dash: "4 3" },
           ]}
           playheadS={playheadS}
           xDomain={safeDomain}

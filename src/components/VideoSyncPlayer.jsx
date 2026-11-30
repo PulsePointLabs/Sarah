@@ -1,3 +1,5 @@
+import ReviewEpisodeStatus from './ReviewEpisodeStatus.jsx';
+import {buildMarkedReviewEvidence,markedReviewPrompt,MARKED_REVIEW_SCHEMA} from '../lib/visualMarkedReview.js';
 import {useReviewDisplayBack} from '../hooks/useReviewDisplayBack.js';
 import {createVideoPlaybackBuffer} from '../lib/videoPlaybackBuffer.js';
 import {buildSarahPersonalityPrompt,readSarahPersonalitySettings} from '../utils/sarahPersonality.js';
@@ -6,7 +8,7 @@ import VideoReviewDisplayControls from './VideoReviewDisplayControls.jsx';
 import VideoEventContextCard from "./VideoEventContextCard.jsx";
 import {useOverlayCardSetting} from './VideoOverlayPreferences.jsx';
 import VisualEventMarkup,{VisualEventSummary,VisualVideoOverlay} from './VisualEventMarkup.jsx';
-import {captureVisualFrame,visualAnnotationAIContext} from '../lib/visualEventAnnotation.js';
+import {captureVisualFrame,captureVisualSource,selectVisualAnnotationView} from '../lib/visualEventAnnotation.js';
 import AnatomyEvidenceReview from "./AnatomyEvidenceReview.jsx";
 import TelemetryPickerMenu from './TelemetryPickerMenu.jsx';
 import StackedVideoViews from './StackedVideoViews.jsx';
@@ -1680,7 +1682,7 @@ export default function VideoSyncPlayer({
     if (!cleanNote || savingEvent || (noteOverride===undefined&&(isListening||interimText))) return;
     stopListening();
     setSavingEvent(true);
-    const annotationFeed = { ...(annotationDraftFeedRef.current || selectedAnnotationFeedRef.current) };
+    const annotationFeed = newVisualAnnotation?.camera?{...videoFeeds[newVisualAnnotation.camera.key],key:newVisualAnnotation.camera.key,timelineOffsetSeconds:newVisualAnnotation.camera.timelineOffsetSeconds}:{ ...(annotationDraftFeedRef.current || selectedAnnotationFeedRef.current) };
     try {
       setAutoTagError("");
       const classification = await getEventClassification(cleanNote);
@@ -1695,7 +1697,7 @@ export default function VideoSyncPlayer({
         note: cleanNote,
         category: categories,
         source: "manual",
-        annotation_camera: annotationCameraFromFeed(annotationFeed),
+        annotation_camera: newVisualAnnotation?.camera||annotationCameraFromFeed(annotationFeed),
         ...(newVisualAnnotation?{visual_annotation:newVisualAnnotation}:{}),
         annotation_tags: classification.annotation_tags,
         ai_annotation: {
@@ -1753,18 +1755,18 @@ export default function VideoSyncPlayer({
 
   openEventEditorRef.current=(dictate=false)=>{if(!addingNew)startAddAtPlayhead();if(dictate)void toggleListening();};
 
-  const openVisualMarkup=async(event=null,index=null)=>{
+  const openVisualMarkup=async(event=null,index=null,cameraKey=null)=>{
     void dialogMicrophone.current?.stop();
     try{
-      const initial=event?.visual_annotation||(!event?newVisualAnnotation:null);
+      let initial=event?.visual_annotation||(!event?newVisualAnnotation:null);if(cameraKey&&initial)initial=selectVisualAnnotationView(initial,cameraKey)||initial;
       if(initial){setVisualMarkupTarget({initial,event,index});return;}
       const owner=event?.annotation_camera;
-      const feed=owner?.key?{...videoFeeds[owner.key],key:owner.key,timelineOffsetSeconds:owner.timelineOffsetSeconds}:(event?selectedAnnotationFeedRef.current:annotationDraftFeedRef.current||selectedAnnotationFeedRef.current);
+      const feed=owner?.key?{...videoFeeds[owner.key],key:owner.key,timelineOffsetSeconds:owner.timelineOffsetSeconds}:(event?selectedAnnotationFeedRef.current:videoFeeds.composite?.src?{...videoFeeds.composite,key:'composite'}:annotationDraftFeedRef.current||selectedAnnotationFeedRef.current);
       if(!feed?.key)throw Error('Select and load the camera to annotate.');
       const video=feed.key===activeFeedKey?videoRef.current:videoFeedRefs.current[feed.key];
       const camera={...annotationCameraFromFeed(feed),source_name:feed.fileName||feed.label||feed.key};
       const time=event?Number(event.time_s):(parseInt(newMin,10)||0)*60+Math.min(59,parseInt(newSec,10)||0);
-      const frame=await captureVisualFrame(video,camera,time);
+      const frame=video?await captureVisualFrame(video,camera,time):await captureVisualSource(feed.src,camera,time);
       setVisualMarkupTarget({initial:{version:1,frame,camera,shapes:[],calibration:null},event,index});
     }catch(error){showQuickNotice(error.message||'Could not capture this event frame.','error');if(!event)setAutoTagError(error.message);}
   };
@@ -1782,17 +1784,24 @@ export default function VideoSyncPlayer({
     }
     setVisualMarkupTarget(null);
   };
-  const reviewVisualMarkup=async(annotation,reference,nextReference)=>{
-    const current=visualAnnotationAIContext(annotation),prior=reference?visualAnnotationAIContext(reference):{images:[],prompt:''},following=nextReference&&nextReference.event_id!==reference?.event_id?visualAnnotationAIContext(nextReference):{images:[],prompt:''};
-    const raw=annotation.frame.data_url;
-    const images=[...current.images,...(/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(raw)?[{filename:'unmarked-current-frame.jpg',media_type:'image/jpeg',data:raw.split(',')[1]}]:[]),...prior.images.map(image=>({...image,filename:'earlier-comparison-marked-frame.jpg'})),...following.images.map(image=>({...image,filename:'later-comparison-marked-frame.jpg'}))];
-    const result=await base44.integrations.Core.InvokeLLM({foreground:true,model:'claude_sonnet_4_6',max_tokens:1800,max_images:images.length,images,response_json_schema:{type:'object',properties:{summary:{type:'string'},findings:{type:'array',items:{type:'object',properties:{region:{type:'string',enum:['Scrotum','Penis / glans','Feet','Toes','Skin','Other']},label:{type:'string'},observation:{type:'string'},comparison:{type:'string'},uncertainty:{type:'string'}},required:['label','observation','uncertainty']}}},required:['summary','findings']},prompt:`You are Sarah, helping Ben understand his own marked physiological session images. Speak to him as you/your in familiar, clear, plain English, with precise anatomical names. Write naturally rather than as a lab report or machine-generated checklist. Explain what changed and what it means visually before giving numbers. Use "glans", not "glands", when referring to penile anatomy. Organize findings into the marked body regions: Scrotum, Penis / glans, Feet, Toes, Skin, Other. Use brief connected observations for each relevant region; do not inventory unrelated anatomy or equipment. If visible and supported, describe apparent fullness/engorgement, scrotal position or width, toe flexion, ankle/foot position, and skin appearance. Do not infer hidden anatomy, muscle force, diagnoses, actual circumference or physiological certainty from pixel measurements.
-Current marked and unmarked frames come first. Any comparison images have their own filenames and timestamps; distinguish earlier, current and later explicitly. Compare only supplied same-camera evidence. Describe progression only when those frames exist. If a measured change is meaningful, explain it naturally (for example, a larger marked width or darker sampled patch) with the supplied number; do not invent measurements. Image-plane width is not girth or proof of engorgement. Pose/exposure differences are alternative explanations when relevant. State a specific uncertainty once, rather than repeating boilerplate in every finding. Keep the summary to 1–3 natural sentences, then one concise finding for each relevant label, grouped by region. The comparison field describes earlier/current/later progression when available; otherwise leave it empty. Uncertainty may be empty when no additional caveat is needed. Return all useful marked regions without padding.
-${buildSarahPersonalityPrompt(readSarahPersonalitySettings(),{isTechnical:false})}
-${current.prompt}${prior.prompt?`\nCOMPARISON FRAME:\n${prior.prompt}`:''}${following.prompt?`\nLATER MARKED EVENT:\n${following.prompt}`:''}\nFINAL WRITING STYLE: Answer Ben's question, What changed here? Lead with the visible change in ordinary language; numbers support the explanation. Each finding is a short natural paragraph, not a lab checklist. Do not write Observation/Interpretation/Limitations labels in the prose. Use precise anatomy without stiff or robotic wording.`});
+  const reviewVisualMarkup=async(annotation,reference,nextReference,observation)=>{
+    const evidence=await buildMarkedReviewEvidence(annotation,reference,nextReference);
+    const result=await base44.integrations.Core.InvokeLLM({foreground:true,model:'claude_sonnet_4_6',temperature:0,max_tokens:2600,max_images:evidence.images.length,images:evidence.images,response_json_schema:MARKED_REVIEW_SCHEMA,prompt:`${markedReviewPrompt(observation)}\n${buildSarahPersonalityPrompt(readSarahPersonalitySettings(),{isTechnical:false})}\n${evidence.prompt}\nFINAL CHECK: Use only the shown frames and the user's stated context. Do not invent active stimulation, toe curling, plantar flexion or scrotal contraction. Show times as mm:ss. Plain English, short region findings, no repeated caveats.`});
     return {summary:String(result?.summary||''),findings:Array.isArray(result?.findings)?result.findings:[]};
   };
-  const renderVisualMarkup=()=>visualMarkupTarget?<VisualEventMarkup key={visualMarkupTarget.event?.event_id||'new-event'} initial={visualMarkupTarget.initial} eventId={visualMarkupTarget.event?.event_id} events={events} onApply={applyVisualMarkup} onReview={reviewVisualMarkup} onClose={()=>setVisualMarkupTarget(null)}/>:null;
+  const captureMarkupCamera=async(key,time)=>{
+    const feed=videoFeeds[key];if(!feed?.src)throw Error('Load this camera in Video Feeds before marking it.');
+    const camera={...annotationCameraFromFeed({...feed,key}),source_name:feed.fileName||feed.label||key};
+    return {version:1,camera,frame:await captureVisualSource(feed.src,camera,time),shapes:[],calibration:null};
+  };
+  const recaptureVisualMarkup=async(annotation)=>{
+    const feed=videoFeeds[annotation.camera.key];
+    if(!feed?.src)throw Error('Load the original camera before refreshing this event frame.');
+    const identity=annotation.camera.fingerprint||annotation.camera.path||annotation.camera.source_name;
+    if(identity!==(feed.fingerprint||feed.localPath||feed.fileName))throw Error('The loaded video differs from this marked camera. Load the original video first.');
+    return captureVisualSource(feed.src,annotation.camera,annotation.frame.session_time_s);
+  };
+  const renderVisualMarkup=()=>visualMarkupTarget?<VisualEventMarkup key={visualMarkupTarget.event?.event_id||'new-event'} initial={visualMarkupTarget.initial} eventId={visualMarkupTarget.event?.event_id} events={events} observation={visualMarkupTarget.event?.note||latestNewNoteRef.current||''} cameras={VIDEO_FEED_SLOTS.map(slot=>({key:slot.key,label:({'composite':'Main / PiP','main':'Main close-up','lower_body':'Feet','lateral':'Lateral'})[slot.key],available:Boolean(videoFeeds[slot.key]?.src)}))} onCameraChange={captureMarkupCamera} onRecapture={recaptureVisualMarkup} onApply={applyVisualMarkup} onReview={reviewVisualMarkup} onClose={()=>setVisualMarkupTarget(null)}/>:null;
 
   const chartData = useMemo(() => timelineRows
     .map((r) => ({
@@ -2508,6 +2517,7 @@ ${current.prompt}${prior.prompt?`\nCOMPARISON FRAME:\n${prior.prompt}`:''}${foll
   };
 
   useReviewDisplayBack({active:fullTelemetryView, targetWindow:telemetryWindow.target, onBack:() => {
+    if(visualMarkupTarget){const win=telemetryWindow.target||window;if(win.dispatchEvent(new win.Event('sarah:visual-back',{cancelable:true})))setVisualMarkupTarget(null);return true;}
     if (addingNew) { handleAnnotationOpenChange(false); return true; }
     if (monitorImmersive) {
       setMonitorImmersive(false);
@@ -2568,9 +2578,10 @@ ${current.prompt}${prior.prompt?`\nCOMPARISON FRAME:\n${prior.prompt}`:''}${foll
   };
   const toggleSubjective = (kind = "near_climax") => {
     const video = videoRef.current;
-    if (!video || video.readyState < 2) { showQuickNotice("Load the video before marking an episode.", "error"); return; }
+    const closing=subjective.current.current.some(e=>e.end_s==null&&(e.kind||'near_climax')===kind);
+    if (!closing&&(!video||video.readyState<2)) { showQuickNotice("Load the video before starting an episode mark.", "error"); return; }
     const source = videoFeeds[activeFeedKey] || {};
-    const time = mediaTimeToSessionTime(video.currentTime, videoOffset);
+    const time = video?mediaTimeToSessionTime(video.currentTime, videoOffset):playheadS;
     let thumbnail = "";
     if (!subjective.current.current.some((e) => e.end_s == null && (e.kind || "near_climax") === kind)) {
       try {
@@ -2828,7 +2839,7 @@ ${current.prompt}${prior.prompt?`\nCOMPARISON FRAME:\n${prior.prompt}`:''}${foll
   );
   const telemetryPanel = (
           <aside className={telemetryWindow.target ? `telemetry-monitor dark ${monitorImmersive?"monitor-immersive":""}` : "single-window-telemetry flex min-h-0 min-w-0 flex-col gap-2 overflow-hidden"}>
-            <VideoPhaseVoice controller={playbackPhaseVoice} />
+            <div className="review-sidebar-tools"><VideoPhaseVoice controller={playbackPhaseVoice} />
             {telemetryWindow.target && <div className="monitor-toolbar">
               <strong className="text-primary">Telemetry | {fmtMmSs(playheadS)}</strong>
               <button onClick={togglePlay}>{(isPlaying || playbackBuffer.waiting) ? "Pause" : "Play"}</button>
@@ -2846,7 +2857,7 @@ ${current.prompt}${prior.prompt?`\nCOMPARISON FRAME:\n${prior.prompt}`:''}${foll
               (civet.rows.length > 0 || civet.loading || civet.error) && ["civet", "CIVET"],
               ["respiration", "Resp"], ["motion", "Motion"],
             ].filter(Boolean).map(([id,label])=>({id,label,checked:Boolean(fullTelemetryChannels[id]),onChange:()=>setFullTelemetryChannels(current=>({...current,[id]:!current[id]}))}))} />
-            <div className={telemetryWindow.target ? "monitor-dashboard" : "min-h-0 flex-1"}>
+            </div><div className={telemetryWindow.target ? "monitor-dashboard" : "min-h-0 flex-1"}>
               <VideoSyncPhysiologySidebar
                 timelineRows={timelineRows}
                 playheadS={playheadS}
@@ -2876,7 +2887,8 @@ ${current.prompt}${prior.prompt?`\nCOMPARISON FRAME:\n${prior.prompt}`:''}${foll
   );
 
   return (
-    <div className="bg-card rounded-xl border border-border overflow-hidden">
+    <div className="video-sync-review bg-card rounded-xl border border-border overflow-hidden">
+      {fullTelemetryView&&<ReviewEpisodeStatus episodes={subjective.episodes} time={playheadS} rows={timelineRows} pressure={civet.rows} onFinish={toggleSubjective} saving={subjective.saving} error={subjective.error} onRetry={subjective.retry}/>}
       {playbackBuffer.waiting && createPortal(<div role="status" aria-label="Playback buffering" className="dark fixed bottom-4 left-1/2 z-[11900] flex -translate-x-1/2 items-center gap-3 rounded-lg border border-primary/40 bg-card/95 px-3 py-2 text-sm shadow-lg">
         <span>Buffering for {playbackBuffer.rate}× · {Math.floor(playbackBuffer.ahead || 0)}/{Math.ceil(playbackBuffer.target || 0)} s</span>
         <button type="button" className="rounded border border-border px-2 py-1" onClick={pauseReviewVideo}>Pause</button>
@@ -3038,6 +3050,7 @@ ${current.prompt}${prior.prompt?`\nCOMPARISON FRAME:\n${prior.prompt}`:''}${foll
         onOpenChange={handleAnnotationOpenChange}
       >
         <DialogContent
+          onEscapeKeyDown={event=>{if(visualMarkupTarget)event.preventDefault();}}
           onKeyDownCapture={event=>{
             if(event.target.closest('[data-anatomy-dialog]')||event.isComposing||event.repeat||event.ctrlKey||event.metaKey||event.altKey)return;
             const code=videoShortcutCode(event),typing=['INPUT','TEXTAREA','SELECT'].includes(event.target.tagName);
@@ -3069,7 +3082,7 @@ ${current.prompt}${prior.prompt?`\nCOMPARISON FRAME:\n${prior.prompt}`:''}${foll
                 placeholder="sec" className="w-16 text-xs font-mono text-center bg-background border border-border rounded px-2 py-1.5" />
             </div>
             <button type="button" className="visual-event-open" onClick={()=>openVisualMarkup()}>Highlight / measure this frame</button>
-            {newVisualAnnotation&&<VisualEventSummary annotation={newVisualAnnotation} onOpen={()=>openVisualMarkup()}/>}
+            {newVisualAnnotation&&<VisualEventSummary annotation={newVisualAnnotation} onOpen={key=>openVisualMarkup(null,null,key)}/>}
             {visualMarkupTarget&&!visualMarkupTarget.event&&renderVisualMarkup()}
             <CategorySelector
               selected={newCats}
@@ -4443,7 +4456,7 @@ ${current.prompt}${prior.prompt?`\nCOMPARISON FRAME:\n${prior.prompt}`:''}${foll
                       </div>
                     )}
                     <button type="button" onClick={() => seekToEvent(ev, i)} className="text-left text-xs text-foreground leading-snug">{ev.note}</button>
-                    <VisualEventSummary annotation={ev.visual_annotation} onOpen={()=>openVisualMarkup(ev,i)}/>
+                    <VisualEventSummary annotation={ev.visual_annotation} onOpen={key=>openVisualMarkup(ev,i,key)}/>
                     <ManualNoteSarahRead
                       review={manualReviewForEvent(ev)}
                       pending={[...pendingManualReviewIds].some(key => key.endsWith(`:${manualReviewEventKey(ev)}`))}

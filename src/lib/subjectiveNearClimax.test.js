@@ -26,9 +26,9 @@ test("N and C have independent start/stop state and do not overwrite each other"
   assert.equal(totalEpisodeSeconds(list, "near_climax"), 25);
   assert.equal(totalEpisodeSeconds(list, "climax"), 10);
 });
-test("backward/equal-time stops are rejected without mutating the open marker", () => {
+test("paused or backward stops close the marker and retain the requested stop time", () => {
   const list = toggleSubjectiveEpisode([], 20, source, "image", rows, {}, "n");
-  for (const end of [10, 20]) assert.throws(() => toggleSubjectiveEpisode(list, end, source, "", rows, {}, "n"), /end must be after/);
+  for (const end of [10, 20]) { const closed=toggleSubjectiveEpisode(list,end,source,"",rows,{},"n");assert.equal(closed[0].end_s,20.1);assert.ok(Math.abs(closed[0].duration_s-.1)<1e-6);assert.equal(closed[0].requested_end_s,end); }
   assert.equal(list[0].end_s, null);
 });
 test("totals union overlapping intervals and exclude incomplete intervals", () => {

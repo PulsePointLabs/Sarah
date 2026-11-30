@@ -2,7 +2,7 @@ export const VISUAL_ANNOTATION_VERSION = 1;
 const finite = value => typeof value === 'number' && Number.isFinite(value);
 const clamp = value => Math.max(0, Math.min(1, value));
 export const visualClock = t => `${Math.floor(t/60)}:${String(Math.floor(t%60)).padStart(2,'0')}`;
-export const visualAnnotationSignature=annotation=>JSON.stringify({camera:annotation.camera,frame_time:annotation.frame.session_time_s,shapes:annotation.shapes.map(({id,type,label,aspect,color,points})=>({id,type,label,aspect,color,points})),calibration:annotation.calibration||null,reference_id:annotation.reference?.event_id||'',reference_revision:annotation.reference?.updated_at||''});
+export const visualAnnotationSignature=annotation=>JSON.stringify({camera:annotation.camera,frame_time:annotation.frame.session_time_s,frame_capture:annotation.frame.capture_id||null,review_context:annotation.review_context||null,shapes:annotation.shapes.map(({id,type,label,aspect,color,points})=>({id,type,label,aspect,color,points})),calibration:annotation.calibration||null,reference_id:annotation.reference?.event_id||'',reference_revision:annotation.reference?.updated_at||''});
 
 // Map pointer input to the actual contained image, not its letterboxed SVG element.
 export function imagePoint(rect, width, height, clientX, clientY) {
@@ -29,6 +29,12 @@ export function rgbToHsv([r,g,b]) {
   if(d)hue=max===r?60*((g-b)/d%6):max===g?60*((b-r)/d+2):60*((r-g)/d+4);
   return {hue_deg:(hue+360)%360,saturation:max?d/max:0,value:max};
 }
+export function rgbToLab(rgb){
+ const [r,g,b]=rgb.map(v=>{v/=255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4;});
+ const transform=t=>t>.008856?Math.cbrt(t):7.787*t+16/116;
+ const x=transform((r*.4124564+g*.3575761+b*.1804375)/.95047),y=transform(r*.2126729+g*.7151522+b*.072175),z=transform((r*.0193339+g*.119192+b*.9503041)/1.08883);
+ return {l:116*y-16,a:500*(x-y),b:200*(y-z)};
+}
 export function sampleColor(imageData,points) {
   const {width,height,data}=imageData;
   if(points.length<2)return null;
@@ -42,7 +48,7 @@ export function sampleColor(imageData,points) {
   for(let y=top;y<bottom;y+=step)for(let x=left;x<right;x+=step){const i=(y*width+x)*4;if(data[i+3]<128)continue;r+=data[i];g+=data[i+1];b+=data[i+2];n++;}
   if(!n)return null;
   const rgb=[r/n,g/n,b/n],hsv=rgbToHsv(rgb);
-  return {rgb:rgb.map(v=>Math.round(v)),...hsv,hue_deg:hsv.saturation>=.08?hsv.hue_deg:null,sample_count:n};
+  return {rgb:rgb.map(v=>Math.round(v)),lab:rgbToLab(rgb),...hsv,hue_deg:hsv.saturation>=.08?hsv.hue_deg:null,sample_count:n};
 }
 
 export function sameVisualCamera(a,b) {
@@ -87,6 +93,8 @@ export function compareVisualAnnotations(current,reference) {
       delta.saturation_pp=(m.color.saturation-p.color.saturation)*100;
       delta.brightness_pp=(m.color.value-p.color.value)*100;
       delta.rgb=m.color.rgb.map((v,i)=>v-p.color.rgb[i]);
+      const currentLab=rgbToLab(m.color.rgb),priorLab=rgbToLab(p.color.rgb);
+      delta.lightness=currentLab.l-priorLab.l;delta.color_distance=Math.hypot(currentLab.l-priorLab.l,currentLab.a-priorLab.a,currentLab.b-priorLab.b);
     }
     return Object.keys(delta).length?[{shape_id:shape.id,reference_shape_id:previous.id,label:shape.label,delta,reference_metrics:p}]:[];
   });
@@ -112,22 +120,23 @@ export function visualMetricLines(annotation) {
 }
 
 export async function captureVisualFrame(video,camera,sessionTimeS,allowSamplingDecoder=true) {
-  if(!video||video.readyState<2||!video.videoWidth)throw Error('Load this camera video before marking a frame.');
+  if(!video||(!video.seeking&&video.readyState<2)||!video.videoWidth)throw Error('Load this camera video before marking a frame.');
   const target=sessionTimeS-(Number(camera.timelineOffsetSeconds)||0);
   if(target<0||Number.isFinite(video.duration)&&target>video.duration)throw Error('This event time is outside the selected camera video.');
   video.pause();
-  if(Math.abs(video.currentTime-target)>.025)await new Promise((resolve,reject)=>{
+  if(video.seeking||Math.abs(video.currentTime-target)>.025)await new Promise((resolve,reject)=>{
     const finish=error=>{clearTimeout(timer);video.removeEventListener('seeked',onSeek);error?reject(error):resolve();};
     const onSeek=()=>finish();const timer=setTimeout(()=>finish(Error('The camera did not finish seeking. Try again.')),8000);
-    video.addEventListener('seeked',onSeek,{once:true});video.currentTime=target;
+    video.addEventListener('seeked',onSeek,{once:true});if(Math.abs(video.currentTime-target)>.025||!video.seeking)video.currentTime=target;
   });
+  if(video.readyState<2)throw Error('The requested camera frame is not decoded yet. Try again after buffering finishes.');
   if(Math.abs(video.currentTime-target)>.15)throw Error('This video could not seek to the event frame. Load a local copy or a seekable camera stream before marking it.');
   const ratio=Math.min(1,1280/video.videoWidth,1280/video.videoHeight),canvas=document.createElement('canvas');
   canvas.width=Math.round(video.videoWidth*ratio);canvas.height=Math.round(video.videoHeight*ratio);
   const context=canvas.getContext('2d');context.drawImage(video,0,0,canvas.width,canvas.height);
   // All subsequent measurements sample this saved frame, so reopening is reproducible.
   try{
-    return {width:canvas.width,height:canvas.height,source_width:video.videoWidth,source_height:video.videoHeight,video_time_s:video.currentTime,session_time_s:video.currentTime+(Number(camera.timelineOffsetSeconds)||0),data_url:canvas.toDataURL('image/jpeg',.84)};
+    return {capture_id:globalThis.crypto?.randomUUID?.()||String(Date.now()),requested_session_time_s:sessionTimeS,frame_evidence_version:2,width:canvas.width,height:canvas.height,source_width:video.videoWidth,source_height:video.videoHeight,video_time_s:video.currentTime,session_time_s:video.currentTime+(Number(camera.timelineOffsetSeconds)||0),data_url:canvas.toDataURL('image/jpeg',.84)};
   }catch(error){
     if(error.name!=='SecurityError'||!allowSamplingDecoder)throw error;
     // The APK's origin differs from its desktop media API. Keep the playback
@@ -145,7 +154,7 @@ export async function captureVisualFrame(video,camera,sessionTimeS,allowSampling
   }
 }
 
-export function drawVisualShapes(context,annotation,{labels=true}={}) {
+export function drawVisualShapes(context,annotation,{labels=true,selectedId=null}={}) {
   const {width,height}=annotation.frame,weight=Math.max(2,width/450);
   context.lineWidth=weight;context.lineJoin='round';context.lineCap='round';
   for(const [index,shape]of annotation.shapes.entries()){
@@ -157,6 +166,7 @@ export function drawVisualShapes(context,annotation,{labels=true}={}) {
     }else{context.moveTo(points[0].x,points[0].y);points.slice(1).forEach(p=>context.lineTo(p.x,p.y));}
     if(shape.type==='highlight'){context.lineWidth=weight*6;context.globalAlpha=.4;}context.stroke();context.lineWidth=weight;context.globalAlpha=1;
     if(['distance','angle','scale'].includes(shape.type))for(const p of points){context.beginPath();context.arc(p.x,p.y,weight*2,0,Math.PI*2);context.fill();}
+    if(shape.id===selectedId){const xs=points.map(p=>p.x),ys=points.map(p=>p.y);context.save();context.setLineDash([6,4]);context.strokeStyle='#fff';context.lineWidth=2;context.strokeRect(Math.min(...xs)-6,Math.min(...ys)-6,Math.max(...xs)-Math.min(...xs)+12,Math.max(...ys)-Math.min(...ys)+12);context.restore();}
     if(labels){context.font=`bold ${Math.max(16,width/65)}px sans-serif`;const text=`${index+1}. ${shape.label}`,x=Math.min(width-context.measureText(text).width-6,Math.max(4,points[0].x)),y=Math.max(23,points[0].y-8);context.fillStyle='#000c';context.fillRect(x-3,y-19,context.measureText(text).width+6,24);context.fillStyle=shape.color||'#22d3ee';context.fillText(text,x,y);}
   }
 }
@@ -182,6 +192,21 @@ export function visualAnnotationAIContext(annotation) {
   if(annotation?.version!==1||!annotation.frame||!Array.isArray(annotation.shapes))return {prompt:'',images:[]};
   const images=[];
   if(/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(annotation.marked_frame_data_url||'')&&annotation.marked_frame_data_url.length<1500000)images.push({filename:'user-marked-event-frame.jpg',media_type:'image/jpeg',data:annotation.marked_frame_data_url.split(',')[1]});
-  const metadata={camera:annotation.camera?.label,frame_session_time_s:annotation.frame.session_time_s,source_width:annotation.frame.source_width,source_height:annotation.frame.source_height,shapes:annotation.shapes.map(s=>({id:s.id,type:s.type,aspect:s.aspect,label:String(s.label||'').slice(0,120),points:s.points?.slice(0,250),metrics:s.metrics})),calibration:annotation.calibration,reference:annotation.reference,comparisons:annotation.comparisons,neighbor_comparisons:annotation.neighbor_comparisons};
+  const metadata={camera:annotation.camera?.label,frame_session_time_s:annotation.frame.session_time_s,frame_time:visualClock(annotation.frame.session_time_s),review_context:annotation.review_context||null,source_width:annotation.frame.source_width,source_height:annotation.frame.source_height,shapes:annotation.shapes.map(s=>({id:s.id,type:s.type,aspect:s.aspect,label:String(s.label||'').slice(0,120),points:s.points?.slice(0,250),metrics:s.metrics})),calibration:annotation.calibration,reference:annotation.reference,comparisons:annotation.comparisons,neighbor_comparisons:annotation.neighbor_comparisons};
   return {images,prompt:`\nUSER VISUAL MARKINGS (the extra labeled marked frame is an attention guide at its own stated timestamp):\n${JSON.stringify(metadata)}\nCoordinates are normalized to the unmirrored original camera image, not to the playback window. Follow the numbered labels to identify exactly which region or landmarks the person means. Do not treat drawn lines as anatomy. Reference comparisons are image-plane measurements, not proof of physiological change: perspective, pose, lighting, white balance and exposure can change them. Two-point width is not circumference; pixel distance is not physical length unless an explicit in-plane scale is present. Hue is undefined at low saturation. Keep the person's labels as attention cues, not facts to validate. Report relevant visible evidence and uncertainty; never invent hidden anatomy or causation.\n`};
+}
+
+export function visualAnnotationViews(annotation){
+ return annotation?[annotation,...(annotation.alternate_views||[])].map(({alternate_views,...view})=>view):[];
+}
+export function selectVisualAnnotationView(annotation,key){
+ const views=visualAnnotationViews(annotation),chosen=views.find(a=>a.camera?.key===key);
+ return chosen?{...chosen,alternate_views:views.filter(a=>a!==chosen)}:null;
+}
+export async function captureVisualSource(src,camera,time){
+ const video=document.createElement('video');video.crossOrigin='anonymous';video.preload='auto';video.muted=true;video.playsInline=true;
+ try{
+  await new Promise((resolve,reject)=>{const finish=error=>{clearTimeout(timer);video.onloadeddata=null;video.onerror=null;error?reject(error):resolve();};const timer=setTimeout(()=>finish(Error('This camera did not load. Check its connection and try again.')),15000);video.onloadeddata=()=>finish();video.onerror=()=>finish(Error('This camera could not be loaded for marking.'));video.src=src;video.load();});
+  return await captureVisualFrame(video,camera,time);
+ }finally{video.removeAttribute('src');video.load();}
 }

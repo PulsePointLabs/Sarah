@@ -1,5 +1,5 @@
 import TelemetryPickerMenu from './TelemetryPickerMenu.jsx';
-import { Children, isValidElement, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Children, cloneElement, isValidElement, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import ResizableVideoTelemetry from './ResizableVideoTelemetry.jsx';
 import './videoTelemetryOverlays.css';
@@ -194,8 +194,14 @@ function OverlayArrangeTools({controller,entries}){
   </>;
 }
 // Reuse the actual React cards and their callbacks, not screenshots or DOM copies.
-export default function VideoTelemetryOverlays({ children, controller, resizable, dashboard, overlayEntries=[] }) {
-  if (!controller) return <ResizableVideoTelemetry enabled={resizable} dashboard={dashboard}>{children}</ResizableVideoTelemetry>;
+export default function VideoTelemetryOverlays({ children, controller, resizable, dashboard, overlayEntries=[],availability={} }) {
+  const visibleChildren=cloneElement(children,{},Children.map(children.props.children,child=>{
+    if(!isValidElement(child))return child;const id=child.props['data-sidebar-section']?.[0];
+    if(availability[id]===false&&!controller?.editing)return null;
+    if(id==='metrics')return cloneElement(child,{},Children.map(child.props.children,metric=>!isValidElement(metric)||!metric.props.label||availability[`metric-${metric.props.label.toLowerCase().replaceAll(/[^a-z0-9]+/g,'-')}`]!==false||controller?.editing?metric:null));
+    return child;
+  }));
+  if (!controller) return <ResizableVideoTelemetry enabled={resizable} dashboard={dashboard}>{visibleChildren}</ResizableVideoTelemetry>;
   const items = Children.toArray(children.props.children);
   const sections = items.filter(child => isValidElement(child) && child.props['data-sidebar-section']);
   const entries = sections.map(child => ({ id: child.props['data-sidebar-section'][0], label: child.props['data-sidebar-section'][1], child }));
@@ -206,15 +212,15 @@ export default function VideoTelemetryOverlays({ children, controller, resizable
   for(const entry of overlayEntries){const index=entries.findIndex(item=>item.id===entry.id);if(index>=0)entries[index]=entry;else entries.push(entry);}
   const missing = Object.keys(controller.boxes).filter(id => !entries.some(entry => entry.id === id));
   const picker = <TelemetryPickerMenu key="overlay-picker" label="Add overlays to video" summary={`${Object.keys(controller.boxes).length} selected`}
-    help="Drag a header to move, or a corner to resize. Snap uses a 24 px grid; hold Alt for fine placement. Neighbors stay still while dragging and move on a deliberate overlapping drop. Layout and card options are shared across sessions."
+    help="Drag a header to move, or a corner to resize. Snap uses a 24 px grid; hold Alt for fine placement. Neighbors stay still while dragging and move on a deliberate overlapping drop. Selected cards hide while their data is unavailable and return at their saved position when data arrives. Layout and card options are shared across sessions."
     notice={controller.notice} options={[{id:'snap-grid',label:'Snap to grid',checked:controller.options.snap,onChange:()=>controller.setSnap(!controller.options.snap)},...entries.map(({id,label})=>({id,label,checked:Boolean(controller.boxes[id]),onChange:()=>controller.toggle(id)})),
       ...missing.map(id=>({id,label:`${id} · no data (remove)`,checked:true,onChange:()=>controller.toggle(id)}))]} />;
-  return <><ResizableVideoTelemetry enabled={resizable} dashboard={dashboard}>{children}</ResizableVideoTelemetry>
+  return <><ResizableVideoTelemetry enabled={resizable} dashboard={dashboard}>{visibleChildren}</ResizableVideoTelemetry>
     {controller.pickerTarget && createPortal(picker, controller.pickerTarget)}
     {controller.target && !controller.options.hidden && createPortal(<>
       {controller.arranging&&controller.options.snap&&<div className="video-overlay-snap-grid" aria-hidden="true" style={{backgroundSize:`${controller.gridSize}px ${controller.gridSize}px`}}/>}
-      {entries.filter(entry=>controller.boxes[entry.id]).map(({id,label,child})=><FloatingTelemetry key={id} id={id} label={label} controller={controller}>{child}</FloatingTelemetry>)}
-      {missing.map(id=><FloatingTelemetry key={id} id={id} label={cardLabel(id)} controller={controller}><div className="video-overlay-empty"><strong>{cardLabel(id)}</strong><p>No data in this view.</p><p>Your saved layout is kept.</p></div></FloatingTelemetry>)}
+      {entries.filter(entry=>controller.boxes[entry.id]&&(availability[entry.id]!==false||controller.editing)).map(({id,label,child})=><FloatingTelemetry key={id} id={id} label={label} controller={controller}>{child}</FloatingTelemetry>)}
+      {controller.editing&&missing.map(id=><FloatingTelemetry key={id} id={id} label={cardLabel(id)} controller={controller}><div className="video-overlay-empty"><strong>{cardLabel(id)}</strong><p>No data in this view.</p><p>Your saved layout is kept.</p></div></FloatingTelemetry>)}
       {controller.editing&&<OverlayArrangeTools controller={controller} entries={entries}/>}
     </>,controller.target)}
   </>;

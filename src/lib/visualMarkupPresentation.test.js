@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {visualRegion,visualNeighbors,visualToolGuide,readableVisualMetric,retainLegacyVisualReview} from './visualMarkupPresentation.js';
+import {visualRegion,visualNeighbors,visualToolGuide,readableVisualMetric,retainLegacyVisualReview,formatVisualProse,moveVisualShape,hitVisualShape,VISUAL_ASPECTS} from './visualMarkupPresentation.js';
 import {measureVisualShapes,compareVisualAnnotations} from './visualEventAnnotation.js';
 test('body groups distinguish glans, scrotum, soles and toes',()=>{
   assert.equal(visualRegion({label:'Glans color'}),'Penis / glans');assert.equal(visualRegion({label:'Scrotal lift'}),'Scrotum');assert.equal(visualRegion({aspect:'Skin tone',label:'Left sole'}),'Feet');assert.equal(visualRegion({label:'Toe angle'}),'Toes');
@@ -24,4 +24,13 @@ test('legacy saved reviews survive unchanged marks but not revised references',(
  assert.equal(retainLegacyVisualReview(review,initial,initial,'prior',{updated_at:'one'}),true);
  assert.equal(retainLegacyVisualReview(review,initial,initial,'prior',{updated_at:'two'}),false);
  const modern={signature:'["next","one"]{}'};assert.equal(retainLegacyVisualReview(modern,{...initial,ai_review:modern},initial,'prior',{updated_at:'one'}),false);
+});
+
+test('review prose timestamps use minutes and seconds without changing measurements',()=>{
+ assert.equal(formatVisualProse('At 507 seconds, compare 65 s. Width 188 px; angle 30 degrees.'),'At 8:27, compare 1:05. Width 188 px; angle 30 degrees.');
+});
+test('drag translates the entire mark and clamps at the image edge',()=>{
+ const shape={id:'one',type:'ellipse',points:[{x:.2,y:.3},{x:.4,y:.6}]};const moved=moveVisualShape(shape,.8,-.8);
+ assert.deepEqual(moved.points,[{x:.8,y:0},{x:1,y:.3}]);assert.equal(hitVisualShape([moved],{x:.9,y:.2},1000,500),moved);
+ assert.ok(VISUAL_ASPECTS.Feet.every(label=>!/penile|scrotal/i.test(label)));
 });

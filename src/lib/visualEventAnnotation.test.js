@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {imagePoint,pixelDistance,pointAngle,sampleColor,measureVisualShapes,compareVisualAnnotations,visualMetricLines,visualAnnotationAIContext} from './visualEventAnnotation.js';
+import {imagePoint,pixelDistance,pointAngle,sampleColor,measureVisualShapes,compareVisualAnnotations,visualMetricLines,visualAnnotationAIContext,rgbToLab,visualAnnotationViews,selectVisualAnnotationView} from './visualEventAnnotation.js';
 const camera={key:'composite',fingerprint:'original-a',label:'Main'};
 const frame={width:1000,height:500,source_width:2000,source_height:1000,session_time_s:10};
 const line={id:'length',type:'distance',label:'Penile length',points:[{x:.1,y:.1},{x:.4,y:.9}]};
@@ -35,4 +35,14 @@ test('AI context includes exact labeled geometry and bounded marked images',()=>
   const context=visualAnnotationAIContext({version:1,camera,frame,shapes:[line],marked_frame_data_url:'data:image/jpeg;base64,YQ=='});
   assert.equal(context.images.length,1);assert.match(context.prompt,/Penile length/);assert.match(context.prompt,/Two-point width is not circumference/);
   assert.equal(visualAnnotationAIContext({version:2}).images.length,0);
+});
+
+test('color distance is zero for identical samples and retains lightness direction',()=>{
+ const l=rgbToLab([255,255,255]);assert.ok(Math.abs(l.l-100)<.01);
+ const a={camera,frame,shapes:[{id:'a',type:'color',label:'Left sole',metrics:{color:{rgb:[100,80,70],saturation:.3,value:.4}}}]};
+ const b=structuredClone(a);assert.equal(compareVisualAnnotations(a,b)[0].delta.color_distance,0);
+});
+test('camera views select only their own marks without nesting or losing others',()=>{
+ const first={camera:{key:'main'},shapes:[{id:'m'}]},feet={camera:{key:'feet'},shapes:[{id:'f'}]},root={...first,alternate_views:[feet]};
+ const selected=selectVisualAnnotationView(root,'feet');assert.equal(selected.shapes[0].id,'f');assert.equal(selected.alternate_views[0].shapes[0].id,'m');assert.equal(visualAnnotationViews(selected).length,2);assert.equal(selectVisualAnnotationView(root,'other'),null);
 });

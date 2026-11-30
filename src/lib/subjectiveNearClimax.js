@@ -45,8 +45,11 @@ export function summarizeSubjectiveEpisode(start, end, rows, session) {
 
 export function toggleSubjectiveEpisode(episodes, time, source, thumbnail, rows, session, id, kind = "near_climax") {
   const open = episodes.find((e) => e.end_s == null && (e.kind || "near_climax") === kind);
-  if (open) return episodes.map((e) => e.id === open.id ? { ...e, end_s: time,
-    ...summarizeSubjectiveEpisode(e.start_s, time, rows, session), completed_at: new Date().toISOString() } : e);
+  // Always finish an open marker, including while paused or after seeking back.
+  // A minimal valid interval preserves the original requested end separately.
+  if (open) return episodes.map((e) => e.id === open.id ? { ...e, end_s: Math.max(e.start_s+0.1,time),
+    ...(time<=e.start_s?{requested_end_s:time}:{}),
+    ...summarizeSubjectiveEpisode(e.start_s, Math.max(e.start_s+0.1,time), rows, session), completed_at: new Date().toISOString() } : e);
   return [...episodes, { id, kind, start_s: time, end_s: null, source, thumbnail_url: thumbnail,
     evidence_status: "user_reported", created_at: new Date().toISOString() }].sort((a, b) => a.start_s - b.start_s);
 }

@@ -5,6 +5,7 @@ export function visualRegion(shape){
 }
 export function visualToolGuide(tool,count=0){
   return ({
+    select:['Select or move a mark','Click a marked region, then drag it. Delete or Backspace removes the selected mark.','Choose a drawing tool to add a new region. Your changes stay in this draft until you apply them.'],
     highlight:['Highlight an area','Hold and draw over the area you mean.','This is an attention mark, not a measurement.'],
     ellipse:['Outline a region','Drag from one corner of the region to the opposite corner.','The outline identifies the region; marked width and height can be compared.'],
     rectangle:['Outline a region','Drag a box around the area you mean.','Keep the same landmarks in later frames for a useful comparison.'],
@@ -44,4 +45,28 @@ export function retainLegacyVisualReview(review,initial,draft,referenceId,refere
     &&JSON.stringify(draft.calibration)===JSON.stringify(initial.calibration)
     &&referenceId===(initial.reference?.event_id||'auto')
     &&(!initial.reference||initial.reference.updated_at===reference?.updated_at));
+}
+
+export const VISUAL_ASPECTS={
+ 'Scrotum':['Scrotal appearance','Scrotal position','Scrotal width','Scrotal skin color'],
+ 'Penis / glans':['Penile appearance','Penile length','Penile width','Glans appearance','Glans color','Foreskin position'],
+ 'Feet':['Foot position','Foot angle','Left sole color','Right sole color'],
+ 'Toes':['Toe position','Toe angle','Toe skin color'],
+ 'Skin':['Skin tone','Skin color patch','Skin appearance'],
+ 'Other':['Other'],
+};
+export function formatVisualProse(value){
+ return String(value||'').replace(/\b(\d+(?:\.\d+)?)\s*(?:seconds?|secs?|s)\b/gi,(_,s)=>{const n=Math.max(0,Math.round(Number(s)));return `${Math.floor(n/60)}:${String(n%60).padStart(2,'0')}`;});
+}
+export function moveVisualShape(shape,dx,dy){
+ const xs=shape.points.map(p=>p.x),ys=shape.points.map(p=>p.y);
+ dx=Math.max(-Math.min(...xs),Math.min(1-Math.max(...xs),dx));dy=Math.max(-Math.min(...ys),Math.min(1-Math.max(...ys),dy));
+ return {...shape,points:shape.points.map(p=>({x:p.x+dx,y:p.y+dy}))};
+}
+export function hitVisualShape(shapes,p,width,height,tolerance=10){
+ const distance=(p,a,b)=>{const x=p.x*width,y=p.y*height,ax=a.x*width,ay=a.y*height,bx=b.x*width,by=b.y*height;const d=(bx-ax)**2+(by-ay)**2,t=d?Math.max(0,Math.min(1,((x-ax)*(bx-ax)+(y-ay)*(by-ay))/d)):0;return Math.hypot(x-ax-t*(bx-ax),y-ay-t*(by-ay));};
+ return [...shapes].reverse().find(shape=>{
+  if(['ellipse','rectangle','color'].includes(shape.type)&&shape.points.length===2){const[a,b]=shape.points,l=Math.min(a.x,b.x),r=Math.max(a.x,b.x),t=Math.min(a.y,b.y),bt=Math.max(a.y,b.y);return p.x>=l-tolerance/width&&p.x<=r+tolerance/width&&p.y>=t-tolerance/height&&p.y<=bt+tolerance/height;}
+  return shape.points.some((a,i)=>i&&distance(p,shape.points[i-1],a)<=tolerance);
+ })||null;
 }
