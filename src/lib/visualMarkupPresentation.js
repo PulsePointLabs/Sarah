@@ -38,3 +38,10 @@ export function visualCropBox(shape,width,height){
   const px=Math.max(.035,(right-left)*.15),py=Math.max(.035,(bottom-top)*.15),x=Math.max(0,left-px),y=Math.max(0,top-py);
   return {x:x*width,y:y*height,width:(Math.min(1,right+px)-x)*width,height:(Math.min(1,bottom+py)-y)*height};
 }
+export function retainLegacyVisualReview(review,initial,draft,referenceId,reference){
+  return Boolean(review?.signature?.startsWith('{')&&review===initial?.ai_review
+    &&JSON.stringify(draft.shapes)===JSON.stringify(initial.shapes)
+    &&JSON.stringify(draft.calibration)===JSON.stringify(initial.calibration)
+    &&referenceId===(initial.reference?.event_id||'auto')
+    &&(!initial.reference||initial.reference.updated_at===reference?.updated_at));
+}

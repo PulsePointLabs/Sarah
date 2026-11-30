@@ -1,4 +1,4 @@
-import {VISUAL_REGIONS,visualRegion,visualToolGuide,readableVisualMetric,visualNeighbors,visualCropBox} from '../lib/visualMarkupPresentation.js';
+import {VISUAL_REGIONS,visualRegion,visualToolGuide,readableVisualMetric,visualNeighbors,visualCropBox,retainLegacyVisualReview} from '../lib/visualMarkupPresentation.js';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {drawVisualShapes,finalizeVisualAnnotation,imagePoint,loadVisualImage,sameVisualCamera,visualClock,visualMetricLines,visualAnnotationSignature} from '../lib/visualEventAnnotation.js';
 import './visualEventMarkup.css';
@@ -64,7 +64,7 @@ export default function VisualEventMarkup({initial,frame,camera,events=[],eventI
   const referenceAnnotation=reference?{...reference.visual_annotation,event_id:reference.event_id}:null;
   const signature=JSON.stringify([nextReference?.event_id,nextReference?.updated_at])+visualAnnotationSignature({...draft,reference:{event_id:referenceAnnotation?.event_id||referenceId,updated_at:referenceAnnotation?.updated_at}});
   const signatureRef=useRef(signature);signatureRef.current=signature;
-  const unchanged=aiReview===initial?.ai_review&&JSON.stringify(draft.shapes)===JSON.stringify(initial?.shapes)&&JSON.stringify(draft.calibration)===JSON.stringify(initial?.calibration)&&referenceId===(initial?.reference?.event_id||'auto');
+  const unchanged=retainLegacyVisualReview(aiReview,initial,draft,referenceId,referenceAnnotation);
   const currentReview=aiReview?.signature===signature||unchanged?aiReview:null;
   const referenceRef=useRef(referenceAnnotation);referenceRef.current=referenceAnnotation;
   const nextRef=useRef(nextReference);nextRef.current=nextReference;
