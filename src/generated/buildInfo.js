@@ -1,7 +1,7 @@
 export const BUILD_INFO = {
   "appName": "Sarah",
-  "version": "0.1.324",
-  "commit": "36a052f",
-  "commitMessage": "Smooth high-speed remote review, reject silent dictation, and step back through display modes",
-  "builtAt": "2026-11-30T02:51:19.007Z"
+  "version": "0.1.325",
+  "commit": "7d34231",
+  "commitMessage": "Ground visual reviews in timestamped camera evidence and polish annotation telemetry controls",
+  "builtAt": "2026-11-30T20:00:12.613Z"
 };
