@@ -1,3 +1,4 @@
+import {monitorMetricColor} from '../lib/monitorMetricColors.js';
 import {createPortal} from 'react-dom';
 import {civetAt} from '../lib/civet.js';
 import {howlAt,howlTimeline} from '../lib/howlTimeline.js';
@@ -112,7 +113,7 @@ function MetricCard({ icon: Icon, label, value, unit, detail, tone, compact = fa
 
 function TrendChart({ readable = false, rows, lines, playheadS, xDomain, onSeek, rightAxis = false, compact = false, phaseBands = [], subjectiveEpisodes = [], onEpisodeEdit, onEpisodeEditStart, onEpisodePreview }) {
   const overlay=useContext(VideoOverlayPreferenceScope);
-  if(overlay)lines=lines.map(line=>({...line,color:({hr:'#34e37e',rmssd:'#ffd43b',sdnn:'#38c8ff'})[line.key]||line.color}));
+  if(overlay)lines=lines.map(line=>({...line,band:['hr','rmssd','sdnn'].includes(line.key)?value=>monitorMetricColor(line.key,value):undefined,color:({hr:'#34e37e',rmssd:'#ffd43b',sdnn:'#38c8ff'})[line.key]||line.color}));
   const safePlayheadS = numberOrNull(playheadS);
   if(overlay&&!rightAxis)return <div className={`${compact?"min-h-0 flex-1":"h-40"} w-full`}><MonitorTrendChart rows={rows} lines={lines.filter(line=>rows.some(row=>Number.isFinite(row[line.key])))} xDomain={xDomain} playheadS={playheadS} onSeek={onSeek} phaseBands={phaseBands} subjectiveEpisodes={subjectiveEpisodes} onEpisodeEdit={onEpisodeEdit} onEpisodeEditStart={onEpisodeEditStart} onEpisodePreview={onEpisodePreview}/></div>;
 

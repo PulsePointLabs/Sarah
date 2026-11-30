@@ -1,0 +1,15 @@
+# Pelvic pressure and review overlays
+
+Reference: PulsePointLabs/sarah-monitor `rc/0.25-research-integrity`, commit `d06d95f1f4e5ca79def34c1ef0249ec5b7a04ff5` (0.41.0). Main was still 0.24.2 when checked.
+
+`pelvicSignal.js` adapts PelvicSignal.kt local-floor pulse separation and PelvicProcessor.kt 30-second exploratory boundary. It runs on recorded samples for Video Sync and the current history for the live monitor. The slow tone is a trailing 3-second average; the local floor is the trailing 20th percentile. Unlike Monitor's centered retrospective calculation, this implementation is causal in both paths. It requires a sampled pressure fall and 400ms confirmation, preserves actual sample times/amplitudes rather than parabolic interpolation, resets at gaps/capture/reference changes, and retains abrupt-change flags. These are detected pressure patterns, not confirmed muscle contractions or emission/expulsion labels.
+
+Long threshold excursions are sustained elevation, not continuous contractions. Such elevations no longer add the old sustained-contraction bonus to live evidence. The independent existing rhythmic rule is retained. The raw recorder, calibration, original morphology events, exports and saved user episodes are unchanged; Inspect still exposes that versioned analysis. New overlay-derived events are not substituted into old exported tables.
+
+Two pressure presentations: Timeline and Burst detail. Both retain the context timeline. Burst detail shows the last causally available run until another replaces it, including its timestamp; rewinding recalculates the available run. Dense automatic event bands are disabled on the compact chart; user markers remain. Original event layers remain available inside Inspect.
+
+Overlay interaction has no arrangement toolbar/Done step. Header/corner gestures commit saved geometry on release; grid snap remains optional. Display exposes global opacity and exit/restore actions. Playback controls and cursor fade after 3.2s idle; card interaction does not open a persistent editing mode. Both HRV series/values are retained at compact sizes. Metric bands are ported from MonitorStyle.kt, converting kPa to mmHg only for its pressure color thresholds; displayed/exported units stay kPa.
+
+Validation uses synthetic raised-tone, flat, step, gap, reference-change and rewind traces; browser fixtures cover compact/wide cards, control timeout, opacity, direct move/resize, data availability, annotation microphone and N/C episode behavior. No physical sensor, DeX touchpad, emission/expulsion classification or research-level physiological validity is established by these checks. EMG acquisition/analysis is untouched.
+
+Read-only replay check: 28,784 existing samples processed in about 244ms including the causal-prefix comparison; raw-file SHA-256 stayed identical. Original morphology yielded 1,523 events and the new local-floor pass 1,105 (2 flagged). This is an algorithm comparison, not evidence that fewer detections are more correct. Of 17,351 samples carrying a legacy rise duration over 30s, none are labeled a continuous hold by the new summary.

@@ -1109,6 +1109,23 @@ export default function VideoSyncPlayer({
   const openEventEditorRef=useRef(null), dialogDictationEpoch=useRef(0),dialogMicrophone=useRef(null),annotationSubmitPending=useRef(false);
   const [dictationPhase,setDictationPhase]=useState('idle');
   const [playbackControlsRevealed,setPlaybackControlsRevealed]=useState(false);
+  const [reviewCursorIdle,setReviewCursorIdle]=useState(false);
+  useEffect(()=>{
+    if(!fullTelemetryView)return;
+    const root=fullTelemetryRootRef.current;if(!root)return;
+    let timer;
+    const arm=()=>{clearTimeout(timer);timer=setTimeout(()=>{
+      // Don't hide a slider while it is being dragged, or a menu while open.
+      if(root.ownerDocument.querySelector('[data-review-display-controls] button[aria-expanded="true"]')||root.querySelector(':active')){arm();return;}
+      setPlaybackControlsRevealed(false);setReviewCursorIdle(true);
+      const active=root.ownerDocument.activeElement;
+      if(active?.closest('[aria-label="Video playback controls"]')&&!active.matches('input,select,textarea'))active.blur();
+    },3200);};
+    const activity=()=>{setReviewCursorIdle(false);arm();};
+    ['pointermove','pointerdown','pointerup','input','keydown'].forEach(name=>root.addEventListener(name,activity));
+    arm();return()=>{clearTimeout(timer);['pointermove','pointerdown','pointerup','input','keydown'].forEach(name=>root.removeEventListener(name,activity));};
+  },[fullTelemetryView,playbackControlsRevealed]);
+
 
 
   useEffect(() => {
@@ -2894,7 +2911,7 @@ export default function VideoSyncPlayer({
         <button type="button" className="rounded border border-border px-2 py-1" onClick={pauseReviewVideo}>Pause</button>
       </div>, document.fullscreenElement || document.body)}
       {fullTelemetryView && typeof document !== "undefined" && createPortal(
-        <div ref={fullTelemetryRootRef} className="dark fixed inset-0 z-[11000] grid h-[100svh] w-screen gap-1 overflow-hidden bg-background p-2 text-foreground"
+        <div ref={fullTelemetryRootRef} data-review-cursor-idle={reviewCursorIdle&&(videoOnly||telemetryFocus)} className="dark fixed inset-0 z-[11000] grid h-[100svh] w-screen gap-1 overflow-hidden bg-background p-2 text-foreground"
           style={{ padding: videoOnly ? 0 : undefined, gridTemplateColumns: videoOnly || telemetryWindow.target || telemetryViewport < 800 ? "minmax(0,1fr)" : `minmax(0,1fr) 6px ${telemetrySidebarWidth}px`, gridTemplateRows: !videoOnly && !telemetryWindow.target && telemetryViewport < 800 ? "minmax(220px,45%) minmax(0,1fr)" : undefined }}>
           <main className="relative flex min-h-0 min-w-0 flex-col gap-2">
             <header className={`video-full-header ${videoOnly || telemetryFocus || telemetryWindow.target ? "hidden" : "flex"} h-10 shrink-0 items-center justify-between gap-2 rounded-xl border border-white/10 bg-card/95 px-2.5`}>
@@ -2928,7 +2945,7 @@ export default function VideoSyncPlayer({
             </div>
 
             <div className={`relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-black ${videoOnly ? "" : "rounded-xl border border-white/10"}`}>
-              {videoOnly&&<button type="button" onClick={()=>setPlaybackControlsRevealed(value=>!value)} aria-pressed={playbackControlsRevealed} className="absolute bottom-2 right-2 z-50 rounded border border-white/30 bg-black/70 px-3 py-1 text-sm text-white">Playback controls</button>}
+              {videoOnly&&<button type="button" onClick={()=>setPlaybackControlsRevealed(value=>!value)} aria-pressed={playbackControlsRevealed} className="review-playback-reveal absolute bottom-2 right-2 z-50 rounded border border-white/30 bg-black/70 px-3 py-1 text-sm text-white">Playback controls</button>}
               <StackedVideoViews annotation={events[activeEventIdx]?.visual_annotation} frameTimeS={playheadS} onPlaybackClick={event=>{const now=Date.now(),old=reviewTap.current,count=now-old.at<450&&Math.hypot(event.clientX-old.x,event.clientY-old.y)<36?old.count+1:1;reviewTap.current={at:now,count,x:event.clientX,y:event.clientY};if(count>=3){event.preventDefault();event.stopPropagation();reviewTap.current.count=0;setVideoControlsHidden(false);setTelemetryFocus(false);setPlaybackControlsRevealed(true);}else if(videoOnly||telemetryFocus)setPlaybackControlsRevealed(value=>!value);}} cleanVideo={videoOnly} layout={cameraLayout} master={{...videoFeeds[activeFeedKey],key:activeFeedKey,label:videoFeeds[activeFeedKey]?.label || 'Master camera',src:videoFeeds[activeFeedKey]?.src || videoSrc}}
                 secondary={secondAngleKey!==activeFeedKey?loadedFeeds.find(f=>f.key===secondAngleKey):null}
                 masterRef={videoRef} secondaryRefs={videoFeedRefs} views={feedViews} selected={selectedViewKey}

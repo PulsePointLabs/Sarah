@@ -4,7 +4,7 @@ import { createCivetMonitorSummary, civetLiveSnapshot, updateCivetMonitorZoom } 
 const row = (t, delta = .2, patch = {}) => ({ t, delta_kpa: delta, usable: true, calibration_valid: true, calibration: { id: 'ref', reference: 2 }, capture_id: 'capture', duration_s: 0, events: [], ...patch });
 test('summary excludes invalid and gap samples and resets at calibration changes', () => {
   const summarize = createCivetMonitorSummary();
-  summarize(row(0, 1, { duration_s: 4 }));
+  summarize(row(0, 1, { duration_s: 400, events:[{quality:'usable',duration_s:4}] }));
   summarize(row(1, 100, { usable: false }));
   summarize(row(2, 100, { gap: true }));
   assert.deepEqual(summarize(row(3, 3)), { average: 2, max: 3, longest: 4, count: 2, calibrationId: 'ref' });

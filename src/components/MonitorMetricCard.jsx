@@ -1,5 +1,6 @@
 import {createContext,useContext,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import './monitorMetricCard.css';
+import {monitorMetricColor} from '../lib/monitorMetricColors.js';
 export const MonitorMetricData=createContext({rows:[],playheadS:0});
 const fields={'Heart Rate':'hr',RMSSD:'rmssd',SDNN:'sdnn',Respiration:'respiration','Chest Motion':'motion'};
 
@@ -15,12 +16,12 @@ export default function MonitorMetricCard({label,value,unit,detail,change,icon:I
   if(label==='Blood Pressure'&&currentBp){const pulse=currentBp.pulse_bpm??currentBp.pulse,sys=currentBp.systolic_mm_hg??currentBp.systolic,dia=currentBp.diastolic_mm_hg??currentBp.diastolic;stats.push(['pulse',pulse],['MAP',Number.isFinite(sys)&&Number.isFinite(dia)?(sys+2*dia)/3:null]);}
   const showStats=size.height>=115&&stats.length>0,chartHeight=size.height-(showStats?32:0),chars=label==='Blood Pressure'?7:label==='Heart Rate'?3:5,em=chars*.6+(label==='Heart Rate'?.75:0)+.4+(unit?.length||0)*.18;
   const beside=Math.min(size.width*.56/em,chartHeight*.88),below=Math.min(size.width/em,chartHeight*.6*.9),vertical=size.width-beside*em-8<96||below>beside*1.1;
-  const font=Math.max(24,Math.min(160,vertical?below:beside)),color=label==='RMSSD'?'#ffd43b':label==='SDNN'?'#38c8ff':label==='Blood Pressure'?'#ff6b8b':'#34e37e';
+  const font=Math.max(24,Math.min(160,vertical?below:beside)),color=['hr','rmssd','sdnn'].includes(key)?monitorMetricColor(key,history.at(-1)?.[key]):label==='Blood Pressure'?'#ff6b8b':'#34e37e';
   const format=n=>Number.isFinite(n)?n.toFixed(['RMSSD','SDNN'].includes(label)?1:0):'—';
   const trend=key?recent:bloodPressureReadings.filter(row=>Number(row.time_offset_s??row.time_s)<=playheadS).map(row=>({t:Number(row.time_offset_s??row.time_s),pressure:Number(row.systolic_mm_hg??row.systolic)}));
   const trendKey=key||'pressure',valid=trend.filter(row=>Number.isFinite(row[trendKey]));
   return <div ref={root} className="monitor-metric-adaptive" data-reading-layout={vertical?'below':'beside'} title={`${label}: ${value} ${unit||''}. ${detail}. ${stats.map(([name,n])=>`${name} ${format(n)}`).join(', ')}`} style={{'--reading-color':color,'--reading-font':`${font}px`}}>
-    <div className="monitor-metric-main"><div className="monitor-reading-number">{label==='Heart Rate'&&Icon&&<Icon className="monitor-reading-heart"/>}<strong className="monitor-metric-value">{value}</strong><small>{unit}</small>{change?.arrow&&size.width>=240&&size.height>=115&&<span className="monitor-reading-arrow" aria-label="Recent trend">{change.arrow}</span>}</div><div className="monitor-metric-trend"><MiniTrend rows={valid} field={trendKey} playheadS={playheadS} color={label==='Heart Rate'?'#ffd43b':color}/></div></div>
+    <div className="monitor-metric-main"><div className="monitor-reading-number">{label==='Heart Rate'&&Icon&&<Icon className="monitor-reading-heart"/>}<strong className="monitor-metric-value">{value}</strong><small>{unit}</small>{change?.arrow&&size.width>=240&&size.height>=115&&<span className="monitor-reading-arrow" aria-label="Recent trend">{change.arrow}</span>}</div><div className="monitor-metric-trend"><MiniTrend rows={valid} field={trendKey} playheadS={playheadS} color={color}/></div></div>
     {showStats&&<div className="monitor-metric-stats" title="Summary of recorded samples through the current playhead">{stats.map(([name,n])=><span key={name}>{name} <b>{format(n)}</b></span>)}</div>}
     {!key&&!currentBp&&<span className="monitor-metric-empty">No reading at this point</span>}
     {size.height>=200&&change&&<small className="monitor-metric-change">{change.text||`${change.arrow} ${change.delta>0?'+':''}${change.delta}`} {unit} / {change.label||'10s'}</small>}
@@ -36,6 +37,6 @@ function MiniTrend({rows,field,playheadS,color}){
   const last=rows.at(-1);
   return <svg ref={ref} role="img" aria-label="Trend ending at the current video time" viewBox={`0 0 ${size.w} ${size.h}`} preserveAspectRatio="none">
     {labels&&<><line x1={left} x2={right} y1={top} y2={top} stroke="#16252b"/><line x1={left} x2={right} y1={bottom} y2={bottom} stroke="#16252b"/><text x={left-4} y={top+5} textAnchor="end">{high.toFixed(high-low<3?1:0)}</text><text x={left-4} y={bottom} textAnchor="end">{low.toFixed(high-low<3?1:0)}</text><text x={left} y={size.h-2}>{playheadS-start>=120?'−2m':`−${Math.round(playheadS-start)}s`}</text><text x={right} y={size.h-2} textAnchor="end">cursor</text></>}
-    {path&&<path data-monitor-mini-trend d={path} fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>}{last&&<circle cx={x(last.t)} cy={y(last[field])} r="2.5" fill={color}/>}{!last&&<text x={size.w/2} y={size.h/2} textAnchor="middle">No trend yet</text>}
+    {path&&<g data-monitor-mini-trend>{rows.slice(1).map((row,i)=>{const prior=rows[i];if(row.t-prior.t>5)return null;return <path key={i} d={`M${x(prior.t)},${y(prior[field])} L${x(row.t)},${y(row[field])}`} fill="none" stroke={['hr','rmssd','sdnn'].includes(field)?monitorMetricColor(field,row[field]):color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>;})}</g>}{last&&<circle cx={x(last.t)} cy={y(last[field])} r="2.5" fill={color}/>}{!last&&<text x={size.w/2} y={size.h/2} textAnchor="middle">No trend yet</text>}
   </svg>;
 }

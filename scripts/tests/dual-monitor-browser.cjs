@@ -52,7 +52,7 @@ catch { playwright = require(path.join(os.homedir(), '.cache/codex-runtimes/code
     await monitor.evaluate(()=>{for(let i=0;i<200;i++)window.dispatchEvent(new KeyboardEvent('keydown',{key:']',code:'BracketRight',repeat:true}));});
     assert.equal(await rate(),16);
     await page.getByRole('main').getByRole('button',{name:'1×',exact:true}).click();
-    await page.keyboard.press('h'); assert.equal(await page.getByRole('button',{name:'Hide controls (H)',exact:true}).isVisible(),false);
+    await page.keyboard.press('h'); await page.getByRole('button',{name:'Hide controls (H)',exact:true}).waitFor({state:'hidden'});
     await page.keyboard.press('h'); assert.equal(await page.getByRole('button',{name:'Hide controls (H)',exact:true}).isVisible(),true);
     const seek = async time => {
       await page.locator('video:visible').first().evaluate((v,t)=>{v.currentTime=t;v.dispatchEvent(new Event('timeupdate'));},time);

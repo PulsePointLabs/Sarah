@@ -89,7 +89,7 @@ export function createCivetProcessor({ verifiedCalibration = null } = {}) {
 }
 export function civetEvidence(sample) {
   if(!sample?.usable || sample?.mode==='review')return {contribution:0,label:null};
-  return {contribution:sample.rhythm?8:sample.duration_s>=3?4:0,label:sample.rhythm?'CIVET rhythmic contraction pattern':sample.duration_s>=3?'CIVET sustained contraction':null};
+  return {contribution:sample.rhythm?8:sample.duration_s>=3&&sample.duration_s<=30?4:0,label:sample.rhythm?'CIVET rhythmic pressure pattern':sample.duration_s>30?'CIVET sustained pressure elevation':sample.duration_s>=3?'CIVET pressure rise':null};
 }
 export function civetAt(rows,t) {
   let lo=0,hi=rows.length-1,found=null;

@@ -23,3 +23,20 @@ export function monitorPath(rows,key,{start,end,x,y,gapSeconds=30,breakBefore}={
     previous=row;return `${move?'M':'L'}${x(row.t).toFixed(2)},${y(value).toFixed(2)}`;
   }).join(' ');
 }
+
+// Value-colored segments, as in Monitor. Join consecutive bands to keep SVGs small.
+export function monitorBandPaths(rows,key,options,colorFor){
+  const result=[];let previous=null,run=null;
+  for(const row of rows){
+    if(row.t<options.start||row.t>options.end)continue;
+    if(!Number.isFinite(row[key])){previous=null;run=null;continue;}
+    const broken=!previous||row.t-previous.t>(options.gapSeconds??30)||row.t<previous.t||row.gap||options.breakBefore?.(previous,row);
+    if(broken){previous=row;run=null;continue;}
+    const color=colorFor(row[key]);
+    const a=`${options.x(previous.t).toFixed(2)},${options.y(previous[key]).toFixed(2)}`,b=`${options.x(row.t).toFixed(2)},${options.y(row[key]).toFixed(2)}`;
+    if(run?.color===color)run.path+=` L${b}`;
+    else{run={color,path:`M${a} L${b}`};result.push(run);}
+    previous=row;
+  }
+  return result;
+}

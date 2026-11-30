@@ -1,3 +1,4 @@
+import {pelvicSignal,pressureRise,MAX_PRESSURE_RISE_SECONDS} from './pelvicSignal.js';
 import { contractionSnapshot } from './civetSnapshot.js';
 
 const finite = value => value != null && Number.isFinite(value);
@@ -12,7 +13,7 @@ export function createCivetMonitorSummary() {
     if (sample.usable && !sample.gap && finite(sample.delta_kpa)) {
       count++; sum += sample.delta_kpa;
       max = max == null ? sample.delta_kpa : Math.max(max, sample.delta_kpa);
-      longest = Math.max(longest, sample.duration_s || 0);
+      for(const event of sample.events||[])if(event.quality==='usable'&&event.duration_s<=MAX_PRESSURE_RISE_SECONDS)longest=Math.max(longest,event.duration_s||0);
     }
     return { average: count ? sum / count : null, max, longest, count, calibrationId: sample.calibration?.id };
   };
@@ -28,11 +29,14 @@ export function civetLiveSnapshot(live) {
   const recent = valid.filter(row => row.t >= end - 30);
   const previous = valid.filter(row => row.t < end - 30 && row.t >= end - 60);
   const lastGap = history.findLast(row => row.gap)?.t ?? -Infinity;
-  const events = history.flatMap(row => row.events || []).filter(event => event.quality === 'usable' && event.calibration_valid !== false && event.calibration?.id === calibrationId && event.onset >= lastGap);
-  const snapshot = contractionSnapshot(events, end, end - 20);
+  const originalEvents=history.flatMap(row=>row.events||[]).filter(event=>event.quality==='usable'&&event.calibration_valid!==false&&event.calibration?.id===calibrationId&&event.onset>=lastGap);
+  const signal=pelvicSignal(history);
+  const events=signal.events;
+  const snapshot = contractionSnapshot(events.length?events:originalEvents.filter(e=>e.duration_s<=MAX_PRESSURE_RISE_SECONDS), end, end - 20);
   const current = sample?.usable && finite(sample.delta_kpa) ? sample.delta_kpa : null;
-  const held = current != null && sample.duration_s > 0;
-  const rhythmic = current != null && sample.rhythm && snapshot.train.length >= 3;
+  const rise=pressureRise(sample);
+  const held=current!=null&&rise.held,sustained=current!=null&&rise.sustained;
+  const rhythmic = current != null && snapshot.train.length >= 3;
   const strong = current != null && held && sample.duration_s >= .3
     && !sample.gap
     && current >= Math.max(.4, (sample.calibration?.reference || 1) * .6)
@@ -41,11 +45,11 @@ export function civetLiveSnapshot(live) {
   // Compare complete adjacent windows, rather than a few startup samples.
   const trend = recent.length >= 240 && previous.length >= 240 ? average - priorAverage : null;
   const summary = live.monitorSummary?.calibrationId === calibrationId ? live.monitorSummary : null;
-  return { sample, anchor, end, history, valid, events, current, held, rhythmic, strong, average,
+  return { sample, anchor, end, history, valid, events, current, held, sustained, rhythmic, strong, average,
     recentMax: recent.length ? Math.max(...recent.map(row => row.delta_kpa)) : null,
     sessionAverage: summary?.average ?? null, sessionMax: summary ? summary.max : sample?.usable ? sample.session_max_kpa ?? null : null,
     longest: summary?.longest ?? null, snapshot, trend, priorAverage,
-    duration: held ? sample.duration_s : current != null ? snapshot.latest?.duration_s ?? null : null };
+    duration: held || sustained ? sample.duration_s : current != null ? snapshot.latest?.duration_s ?? null : null };
 }
 
 export function updateCivetMonitorZoom(previous = {}, snapshot, enabled = true) {

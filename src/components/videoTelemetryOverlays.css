@@ -107,3 +107,9 @@
 @container(max-height:245px){.video-overlay-content.monitor-tile-body .video-phase-legend,.video-overlay-content.monitor-tile-body .video-phase-card>div:nth-child(2)>div>p:nth-child(2){display:none}.video-overlay-content.monitor-tile-body .video-phase-card>div:first-child h3{display:none}.video-overlay-content.monitor-tile-body .video-phase-card>input{display:none}}
 @container(max-height:180px){.video-overlay-content.monitor-tile-body .video-phase-card>div:first-child,.video-overlay-content.monitor-tile-body .video-phase-card>div.grid{display:none}.video-overlay-content.monitor-tile-body .video-phase-card .text-2xl{font-size:24px!important}}
 @container(max-height:120px){.video-overlay-content.monitor-tile-body .telemetry-metric-card>p:not(.monitor-metric-value){display:none}.video-overlay-content.monitor-tile-body .telemetry-metric-card>.monitor-metric-value{font-size:clamp(28px,min(var(--metric-width-font,30cqw),62cqh),90px)!important}.video-overlay-content.monitor-tile-body .monitor-metric-value>span{font-size:12px!important}}
+
+/* Both HRV readings remain visible at compact sizes, independently of plot fit. */
+.video-overlay-content [data-sidebar-section^="autonomic"]>div:first-child{flex:none;min-height:24px;display:flex;align-items:center;justify-content:flex-end}
+.video-overlay-content [data-sidebar-section^="autonomic"]>div:first-child>div{display:flex;gap:12px;flex-wrap:nowrap}
+.video-overlay-content [data-sidebar-section^="autonomic"]>div:first-child span{font-size:12px!important;white-space:nowrap}
+.video-overlay-content .monitor-metric-adaptive .monitor-metric-value{color:var(--reading-color)!important;text-shadow:0 0 14px color-mix(in srgb,var(--reading-color) 25%,transparent)}
