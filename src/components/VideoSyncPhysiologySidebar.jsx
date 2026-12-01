@@ -13,8 +13,8 @@ import { telemetryValueChange, discreteValueChange } from "../lib/telemetryValue
 import HowlTimelineCard from "./HowlTimelineCard.jsx";
 import { buildLoadEvidence, loadBandsFromPoints } from "../lib/videoSyncLoadEvidence.js";
 import { useContext, useMemo, useState } from "react";
-import { buildPhaseEvidence, phaseBandsFromPoints, clipPhaseBands } from "../lib/videoSyncPhaseEvidence.js";
-import PhaseBandLegend from "./PhaseBandLegend";
+import { buildPhaseEvidence, phaseBandsFromPoints } from "../lib/videoSyncPhaseEvidence.js";
+import ReviewHrTrendCard from './ReviewHrTrendCard.jsx';
 import VideoSyncPhaseCard from "./VideoSyncPhaseCard";
 import { Activity, Droplets, Gauge, HeartPulse, ShieldCheck, Wind } from "lucide-react";
 import {
@@ -455,34 +455,8 @@ export default function VideoSyncPhysiologySidebar({
       {phaseSession && <VideoSyncPhaseCard data-sidebar-section={["phase", "Phase evidence"]} timelineRows={timelineRows} session={phaseSession}
         playheadS={playheadS} xDomain={safeDomain} onSeek={onSeek} evidenceModel={phaseModel} physiologicalLoad={physiologicalLoad} />}
 
-      <div data-sidebar-section={["cardiac", "Cardiac trend"]} className={`rounded-xl border border-border bg-background/60 ${compact ? "flex min-h-0 flex-1 flex-col p-1.5" : "p-2.5"}`}>
-        <div className="mb-1.5 flex items-center justify-between gap-2">
-          <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">Cardiac Trend</p>
-          {phaseSession && <button type="button" aria-pressed={showPhaseBands} onClick={() => setShowPhaseBands(!showPhaseBands)}
-            className="text-[8px] text-primary">Phase bands {showPhaseBands ? "on" : "off"}</button>}
-          <div className="flex gap-2 text-[8px]">
-            <span className="text-primary">HR{overlays&&hr!=null?` ${Math.round(hr)} bpm`:""}</span>
-            {visibleRows.some(row=>Number.isFinite(row.smoothed))&&<span className="text-pink-400">Smoothed HR</span>}
-            {visibleRows.some(row=>Number.isFinite(row.baseline))&&<span className="text-slate-300">HR baseline</span>}
-          </div>
-        </div>
-        {phaseSession && showPhaseBands && <PhaseBandLegend physiologicalLoad={physiologicalLoad} />}
-        {subjectiveEpisodes.length > 0 && <p className="text-[8px] text-violet-300">N · Near climax &nbsp; C · Climax{onEpisodeEdit ? " · Drag boundary handles to edit" : ""}</p>}
-        <TrendChart readable={resizable}
-          subjectiveEpisodes={displayedEpisodes}
-          onEpisodeEdit={onEpisodeEdit} onEpisodeEditStart={onEpisodeEditStart} onEpisodePreview={setEpisodePreview}
-          phaseBands={showPhaseBands ? clipPhaseBands(phaseBands, safeDomain[0], safeDomain[1]) : []}
-          rows={visibleRows}
-          lines={[
-            { key: "hr", label: "HR", color: "hsl(var(--primary))" },
-            { key: "smoothed", label: "Smoothed HR", color: "#ec4899", width: 1.5 },
-            { key: "baseline", label: "HR baseline", color: "#64748b", width: 1.25, dash: "4 3" },
-          ]}
-          playheadS={playheadS}
-          xDomain={safeDomain}
-          onSeek={onSeek}
-          compact={compact}
-        />
+      <div data-sidebar-section={["cardiac", "HR trend"]} className="review-hr-trend-wrapper flex min-h-0 flex-1 flex-col">
+        <ReviewHrTrendCard rows={normalizedRows} hr={hr} playheadS={playheadS} xDomain={safeDomain} onSeek={onSeek} phaseBands={phaseBands} showPhaseBands={showPhaseBands} onTogglePhaseBands={phaseSession?()=>setShowPhaseBands(!showPhaseBands):undefined} physiologicalLoad={physiologicalLoad} subjectiveEpisodes={displayedEpisodes} onEpisodeEdit={onEpisodeEdit} onEpisodeEditStart={onEpisodeEditStart} onEpisodePreview={setEpisodePreview}/>
       </div>
 
       {hasAutonomic && (

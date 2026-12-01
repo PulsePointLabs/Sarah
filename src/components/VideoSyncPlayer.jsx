@@ -1110,21 +1110,34 @@ export default function VideoSyncPlayer({
   const [dictationPhase,setDictationPhase]=useState('idle');
   const [playbackControlsRevealed,setPlaybackControlsRevealed]=useState(false);
   const [reviewCursorIdle,setReviewCursorIdle]=useState(false);
+  const pointerMediaFocused=useRef(false);
   useEffect(()=>{
     if(!fullTelemetryView)return;
     const root=fullTelemetryRootRef.current;if(!root)return;
-    let timer;
-    const arm=()=>{clearTimeout(timer);timer=setTimeout(()=>{
-      // Don't hide a slider while it is being dragged, or a menu while open.
-      if(root.ownerDocument.querySelector('[data-review-display-controls] button[aria-expanded="true"]')||root.querySelector(':active')){arm();return;}
-      setPlaybackControlsRevealed(false);setReviewCursorIdle(true);
-      const active=root.ownerDocument.activeElement;
+    const doc=root.ownerDocument;let controlsTimer,cursorTimer;
+    const wake=()=>{clearTimeout(cursorTimer);root.dataset.reviewCursorIdle='false';setReviewCursorIdle(false);};
+    const armCursor=()=>{clearTimeout(cursorTimer);if(!pointerMediaFocused.current||videoRef.current?.paused)return;
+      cursorTimer=setTimeout(()=>{if(pointerMediaFocused.current&&!videoRef.current?.paused){root.dataset.reviewCursorIdle='true';setReviewCursorIdle(true);}},2000);};
+    const armControls=()=>{clearTimeout(controlsTimer);controlsTimer=setTimeout(()=>{
+      if(doc.querySelector('[data-review-display-controls] button[aria-expanded="true"]')||root.querySelector(':active')){armControls();return;}
+      setPlaybackControlsRevealed(false);
+      const active=doc.activeElement;
       if(active?.closest('[aria-label="Video playback controls"]')&&!active.matches('input,select,textarea'))active.blur();
     },3200);};
-    const activity=()=>{setReviewCursorIdle(false);arm();};
-    ['pointermove','pointerdown','pointerup','input','keydown'].forEach(name=>root.addEventListener(name,activity));
-    arm();return()=>{clearTimeout(timer);['pointermove','pointerdown','pointerup','input','keydown'].forEach(name=>root.removeEventListener(name,activity));};
-  },[fullTelemetryView,playbackControlsRevealed]);
+    const activity=event=>{
+      wake();
+      const videoTarget=event.target?.tagName==='VIDEO'&&root.contains(event.target);
+      if(event.type==='pointerdown'||event.type==='mousedown')pointerMediaFocused.current=videoTarget;
+      else if(!videoTarget)pointerMediaFocused.current=false;
+      armControls();armCursor();
+    };
+    const media=event=>{if(event.target!==videoRef.current)return;if(event.type==='pause'||event.type==='ended')wake();else armCursor();};
+    const events=['pointermove','mousemove','pointerover','pointerdown','mousedown','pointerup','input','keydown','wheel'];
+    // Capture before a video, draggable card or control consumes movement.
+    events.forEach(name=>doc.addEventListener(name,activity,true));
+    ['play','pause','ended'].forEach(name=>doc.addEventListener(name,media,true));
+    armControls();return()=>{clearTimeout(controlsTimer);wake();pointerMediaFocused.current=false;events.forEach(name=>doc.removeEventListener(name,activity,true));['play','pause','ended'].forEach(name=>doc.removeEventListener(name,media,true));};
+  },[fullTelemetryView]);
 
 
 
@@ -2911,7 +2924,7 @@ export default function VideoSyncPlayer({
         <button type="button" className="rounded border border-border px-2 py-1" onClick={pauseReviewVideo}>Pause</button>
       </div>, document.fullscreenElement || document.body)}
       {fullTelemetryView && typeof document !== "undefined" && createPortal(
-        <div ref={fullTelemetryRootRef} data-review-cursor-idle={reviewCursorIdle&&(videoOnly||telemetryFocus)} className="dark fixed inset-0 z-[11000] grid h-[100svh] w-screen gap-1 overflow-hidden bg-background p-2 text-foreground"
+        <div ref={fullTelemetryRootRef} data-review-cursor-idle={reviewCursorIdle} className="dark fixed inset-0 z-[11000] grid h-[100svh] w-screen gap-1 overflow-hidden bg-background p-2 text-foreground"
           style={{ padding: videoOnly ? 0 : undefined, gridTemplateColumns: videoOnly || telemetryWindow.target || telemetryViewport < 800 ? "minmax(0,1fr)" : `minmax(0,1fr) 6px ${telemetrySidebarWidth}px`, gridTemplateRows: !videoOnly && !telemetryWindow.target && telemetryViewport < 800 ? "minmax(220px,45%) minmax(0,1fr)" : undefined }}>
           <main className="relative flex min-h-0 min-w-0 flex-col gap-2">
             <header className={`video-full-header ${videoOnly || telemetryFocus || telemetryWindow.target ? "hidden" : "flex"} h-10 shrink-0 items-center justify-between gap-2 rounded-xl border border-white/10 bg-card/95 px-2.5`}>

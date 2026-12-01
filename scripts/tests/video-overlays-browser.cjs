@@ -15,7 +15,7 @@ let pw;try{pw=require('playwright');}catch{pw=require(path.join(os.homedir(),'.c
   await page.keyboard.press('Escape');
   assert.equal(await page.getByRole('button',{name:'Add overlays to video',exact:true,includeHidden:true}).isVisible(),true);
   await page.getByRole('button',{name:'Add overlays to video',exact:true,includeHidden:true}).click();
-  await page.getByRole('menuitemcheckbox',{name:'Cardiac trend',exact:true}).click();
+  await page.getByRole('menuitemcheckbox',{name:'HR trend',exact:true}).click();
   await page.getByRole('button',{name:'Add overlays to video',exact:true}).click();
   await page.getByRole('menuitemcheckbox',{name:'Heart Rate',exact:true}).click();
   const overlay=page.locator('[data-video-overlay=cardiac]');
@@ -25,7 +25,7 @@ let pw;try{pw=require('playwright');}catch{pw=require(path.join(os.homedir(),'.c
   const before=await overlay.boundingBox();
   const b=await overlay.boundingBox(); await page.keyboard.down('Control'); await page.mouse.move(b.x+15,b.y+15); await page.mouse.down(); await page.mouse.move(b.x+15,b.y+295,{steps:12}); await page.mouse.up(); await page.keyboard.up('Control');await page.waitForTimeout(180); assert.equal(await page.evaluate(()=>window.getSelection().toString()),'');
   const moved=await overlay.boundingBox();assert.ok(moved.y-before.y>270);
-  await drag(page.getByLabel('Resize Cardiac trend overlay'),100,80);
+  await drag(page.getByLabel('Resize HR trend overlay'),100,80);
   const resized=await overlay.boundingBox();assert.ok(resized.width-moved.width>90);assert.ok(resized.height-moved.height>70);
   await overlay.focus(); await page.keyboard.press('+');
   assert.equal(await overlay.locator('.video-overlay-content').evaluate(e=>getComputedStyle(e).opacity),'0.85');

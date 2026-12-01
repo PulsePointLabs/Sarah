@@ -1,0 +1,29 @@
+.review-monitor-card,.review-monitor-phase{position:relative;display:flex;flex-direction:column;min-width:0;min-height:0;height:100%;overflow:hidden;padding:4px 6px;gap:4px;background:#07111a;color:#e6eef5;border:1px solid #203343;border-radius:7px;container-type:size}
+.review-monitor-phase{background:var(--phase-cue-fill,#07111a);min-height:150px;height:clamp(170px,25svh,240px)}
+.review-monitor-heading{display:flex;align-items:center;justify-content:space-between;gap:6px;flex:none;min-height:28px}
+.review-monitor-heading button,.review-trend-details button,.review-detail-action{border:1px solid #365467;background:#122633;color:#c8e5f3;border-radius:5px;padding:3px 7px;min-height:28px;font-size:12px!important;line-height:1.1;text-decoration:none!important;white-space:nowrap}
+.review-hr-now{display:flex;align-items:baseline;gap:4px;flex:none}.review-hr-now strong{font:600 23px/1 ui-monospace,monospace}.review-hr-now small{font-size:12px!important}
+.review-trend-windows{display:flex;gap:3px;align-items:center;min-width:0}.review-trend-windows button{padding:3px 5px;min-width:28px}.review-trend-windows button[aria-pressed=true]{background:#244839;border-color:#58d894;color:#baf6ca}
+.review-phase-state{font-size:clamp(14px,5cqw,22px)!important;line-height:1.1!important;font-weight:600;color:var(--phase-color);white-space:nowrap}
+.review-phase-readings{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;flex:none}
+.review-phase-readings>div{display:flex;flex-direction:column;gap:2px;min-width:0;border-radius:4px;background:#ffffff08;padding:3px 4px}
+.review-phase-readings span{font-size:12px!important;line-height:1.1!important;color:var(--series-color,#8ca3b8);white-space:nowrap}
+.review-phase-readings strong{font:600 clamp(16px,6cqw,28px)/1.1 ui-monospace,monospace;color:var(--series-color,#e6eef5);white-space:nowrap}
+.review-phase-readings small{font-size:10px!important;color:#8ca3b8;line-height:1!important}
+.review-monitor-phase>.monitor-trend-chart,.review-monitor-card>.monitor-trend-chart{flex:1;height:0;min-height:36px}
+.review-monitor-phase>.video-phase-details{height:0;flex:none}
+.review-trend-details{position:absolute;inset:3px;z-index:200;overflow:auto;background:#07111afc;border:1px solid #47718c;border-radius:6px;padding:8px;display:flex;flex-direction:column;gap:8px;font-size:13px}
+.review-trend-details header{display:flex;justify-content:space-between;align-items:center}.review-series-key{display:flex;gap:10px;flex-wrap:wrap}.review-trend-details p{font-size:13px!important;line-height:1.35!important}
+.video-overlay-content.monitor-tile-body>.review-monitor-phase,.monitor-tile-body>.review-monitor-phase{display:flex!important;gap:3px!important;min-height:0!important}
+.video-overlay-content.monitor-tile-body .review-monitor-phase>.review-monitor-heading{display:flex!important;flex-shrink:0}
+.video-overlay-content.monitor-tile-body .review-monitor-phase>.review-phase-readings{display:grid!important;flex-shrink:0}
+@container(max-width:310px){.review-phase-readings{grid-template-columns:repeat(3,minmax(0,1fr))}.review-phase-delta{display:none!important}.review-phase-readings strong{font-size:20px}.review-trend-windows button{min-width:24px;padding:3px}.review-hr-now strong{font-size:20px}}
+@container(max-height:145px){.review-phase-readings>div{flex-direction:row;align-items:baseline;gap:3px;padding:1px 3px}.review-phase-readings small{display:none}.review-phase-readings strong{font-size:16px}.review-monitor-phase .review-phase-delta{display:none!important}.review-phase-readings{grid-template-columns:repeat(3,minmax(0,1fr))}}
+
+.video-overlay-content.monitor-tile-body .review-monitor-phase>.monitor-trend-chart,.monitor-tile-body .review-monitor-phase>.monitor-trend-chart{flex:1!important;height:0!important;min-height:36px!important}
+.video-overlay-content.monitor-tile-body .review-monitor-phase>.video-phase-details,.monitor-tile-body .review-monitor-phase>.video-phase-details{height:0!important;flex:none!important}
+.review-hr-trend-wrapper{height:100%;min-height:150px}
+.video-overlay-content .review-hr-trend-wrapper,.monitor-tile-body .review-hr-trend-wrapper{min-height:0!important;padding:0!important}
+.review-hr-trend-wrapper>.review-hr-trend{flex:1;min-height:0}
+.video-overlay-content.monitor-tile-body .review-monitor-heading button{font-size:12px!important}
+.video-overlay-content.monitor-tile-body .review-hr-now small{font-size:12px!important}
