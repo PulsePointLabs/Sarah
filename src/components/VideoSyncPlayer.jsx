@@ -914,7 +914,7 @@ export default function VideoSyncPlayer({
     setPreferredSidebarWidth(next);
     try { localStorage.setItem("sarah.videoSync.sidebarWidth", String(next)); } catch { /* Private browser storage may be unavailable. */ }
   };
-  const [fullTelemetryChannels, setFullTelemetryChannels] = useOverlayCardSetting('display.channels',{ spo2: true, respiration: true, motion: true, howl: false, civet: true },true);
+  const [fullTelemetryChannels, setFullTelemetryChannels] = useOverlayCardSetting('display.channels',{ spo2: true, respiration: false, motion: false, howl: false, civet: true },true);
   const [feedsExpanded, setFeedsExpanded] = useState(true);
   const layoutRef = useRef(null);
   const fullscreenSurfaceRef = useRef(null);

@@ -1,0 +1,22 @@
+import React,{useState} from 'react';
+import {createRoot} from 'react-dom/client';
+import {HeartPulse} from 'lucide-react';
+import VideoTelemetryOverlays,{useVideoTelemetryOverlays} from '/src/components/VideoTelemetryOverlays.jsx';
+import MonitorMetricCard,{MonitorMetricData} from '/src/components/MonitorMetricCard.jsx';
+import MonitorHrvCard from '/src/components/MonitorHrvCard.jsx';
+import MonitorHrvTrendCard from '/src/components/MonitorHrvTrendCard.jsx';
+import VideoSyncPhaseCard from '/src/components/VideoSyncPhaseCard.jsx';
+import ReviewHrTrendCard from '/src/components/ReviewHrTrendCard.jsx';
+import CivetCard from '/src/components/CivetCard.jsx';
+import HowlTimelineCard from '/src/components/HowlTimelineCard.jsx';
+import VideoReviewDisplayControls from '/src/components/VideoReviewDisplayControls.jsx';
+import '/src/index.css';
+const rows=Array.from({length:120},(_,i)=>({t:i,hr:84+i*.35+Math.sin(i/4)*3,rmssd:60-i*.35+Math.sin(i/5)*4,sdnn:55-i*.2+Math.sin(i/6)*3,pnn50:40-i*.25,smoothed:84+i*.35,baseline:84}));
+const raw=rows.map(r=>({time_offset_s:r.t,hr:r.hr,baseline_hr:84,hrv_rmssd_ms:r.rmssd,hrv_sdnn_ms:r.sdnn,hrv_pnn50:r.pnn50,hrv_quality:'high',signal_confidence_score:95}));
+const pressure=Array.from({length:1200},(_,i)=>({t:i/10,pressure_kpa:20+2+Math.max(0,Math.sin(i/10*5))*1.5,delta_kpa:2+Math.max(0,Math.sin(i/10*5))*1.5,usable:true,calibration_valid:true,calibration:{id:'ref',baseline:20,reference:3},events:[]}));
+const howl=rows.map(r=>({time_offset_s:r.t,connection_state:'connected',options:{power_a:34,power_b:71},is_change:false}));
+window.nativeParityRaw=JSON.stringify(pressure);
+function Fixture(){const c=useVideoTelemetryOverlays(),[at,setAt]=useState(119);window.nativeParity={setAt,controller:c,raw:()=>JSON.stringify(pressure)};const current=rows.findLast(r=>r.t<=at)||rows[0];
+const entries=[{id:'metric-heart-rate',label:'Heart Rate',child:<MonitorMetricCard label="Heart Rate" value={Math.round(current.hr)} unit="bpm" icon={HeartPulse}/>},{id:'metric-rmssd',label:'RMSSD',child:<MonitorMetricCard label="RMSSD" value={current.rmssd.toFixed(1)} unit="ms"/>},{id:'hrv',label:'HRV',child:<MonitorHrvCard/>},{id:'phase',label:'Phase evidence',child:<VideoSyncPhaseCard timelineRows={raw} session={{}} playheadS={at}/>},{id:'cardiac',label:'HR trend',child:<ReviewHrTrendCard rows={rows} hr={current.hr} playheadS={at}/>},{id:'autonomic',label:'HRV trend',child:<MonitorHrvTrendCard rows={rows} at={at}/>},{id:'civet',label:'Pelvic pressure',child:<CivetCard rows={pressure} playheadS={at}/>},{id:'howl',label:'Howl timeline',child:<HowlTimelineCard rows={howl} playheadS={at} compact/>}];
+return <MonitorMetricData.Provider value={{rows,playheadS:at}}><div className="dark" style={{width:'100vw',height:'100vh',background:'#0c1420'}}><div ref={c.setTarget} className="parity-surface" style={{position:'relative',width:'100%',height:'100%',background:'repeating-conic-gradient(#b8b8b8 0% 25%,#606060 0% 50%) 0 0/128px 128px'}}/><VideoTelemetryOverlays controller={c} overlayEntries={entries}><section/></VideoTelemetryOverlays><VideoReviewDisplayControls controller={c} onRestore={()=>{}} onExit={()=>{}}/></div></MonitorMetricData.Provider>}
+createRoot(document.getElementById('root')).render(<Fixture/>);

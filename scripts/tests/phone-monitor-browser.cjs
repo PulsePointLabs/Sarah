@@ -16,6 +16,7 @@ let pw;try{pw=require('playwright');}catch{pw=require(path.join(os.homedir(),'.c
     assert.match(await hr.innerText(),/—/,'no signal is not displayed as zero beats per minute');
     await page.getByRole('button',{name:'Full screen (F)',exact:true}).click();
     await page.waitForFunction(()=>!!document.fullscreenElement);
+    await page.getByRole('button',{name:'Show full-screen controls',exact:true}).click();
     await page.getByRole('button',{name:'Exit full screen',exact:true}).waitFor({state:'visible'});
     await page.getByRole('button',{name:'Telemetry controls',exact:true}).click();
     await page.getByRole('button',{name:'Connect CIVET',exact:true}).click();

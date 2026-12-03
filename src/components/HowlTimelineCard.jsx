@@ -36,17 +36,18 @@ export default function HowlTimelineCard({ rows = [], error, onRetry, playheadS 
   </>;
   return <section aria-label="Howl settings timeline" className={`relative rounded-xl border border-border bg-background/60 ${compact?(selected?'flex min-h-0 flex-1 flex-col p-1.5':'shrink-0 p-1.5'):'p-3'}`}>
     <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
-      <h3 className="text-[10px] font-semibold uppercase tracking-wider text-primary">{commandOnly?'Howl · saved controls':'Howl'}</h3>
+      {!monitorScope&&<h3 className="text-[10px] font-semibold uppercase tracking-wider text-primary">{commandOnly?'Howl · saved controls':'Howl'}</h3>}
       {groups.length>1&&<div aria-label="Howl graph controls" className="flex gap-1">{groups.map(group=><button key={group.key} type="button" aria-pressed={selected.key===group.key} onClick={()=>setParameter(group.key)} className={`rounded-full border px-2 py-0.5 text-[10px] ${selected.key===group.key?'border-primary bg-primary text-primary-foreground':'border-border text-muted-foreground'}`}>{group.label}</button>)}</div>}
     </div>
     {error&&<button type="button" onClick={onRetry} className="text-xs text-destructive">{error} Retry</button>}
-    {monitorScope?<div className="monitor-howl-readings">{commandOnly?<span>Saved control changes</span>:current?<><span>A <strong>{current.powerA??'—'}</strong></span><span>B <strong>{current.powerB??'—'}</strong></span></>:<span>No observation at this time</span>}</div>:commandOnly?<p className="my-1 text-xs text-muted-foreground">{changes.length} saved controls · dots show saved power levels only. Changes between them are unknown.</p>:
+    {monitorScope?<div className="monitor-howl-readings monitor-native-howl-channels">{commandOnly?<span>Saved controls</span>:current?<>{[['A',current.powerA,'#ff7ab6'],['B',current.powerB,'#7dd3fc']].map(([channel,power,color])=><div key={channel} style={{'--howl-channel-color':color}}><label>{channel}</label><strong>{power??'—'}</strong></div>)}</>:<span>No observation at this time</span>}</div>:commandOnly?<p className="my-1 text-xs text-muted-foreground">{changes.length} saved controls · dots show saved power levels only. Changes between them are unknown.</p>:
       <p className="my-1 truncate text-[10px] text-muted-foreground" title={current?howlChangeSummary(current):''}>{current?howlChangeSummary(current):'No Howl reading at this playhead'}</p>}
+
     {selected&&<>
       {commandOnly && <p className="mb-1 text-[10px] text-muted-foreground">{[...new Set(points.map(p=>p.raw?.command?.activity_display_name||p.raw?.command?.activity_name).filter(Boolean))].join(' · ')}</p>}
-      <div className="mb-1 flex shrink-0 items-center gap-3 text-[9px] text-muted-foreground"><span>{selected.label} · {selected.unit}</span>{selected.lines.map(([key,label,color])=><span key={key} style={{color}}>{monitorScope?label.replace('Channel ',''):label}</span>)}</div>
+      {(!monitorScope||selected.key!=='power')&&<div className="mb-1 flex shrink-0 items-center gap-3 text-[9px] text-muted-foreground"><span>{selected.label} · {selected.unit}</span>{selected.lines.map(([key,label,color])=><span key={key} style={{color}}>{monitorScope?label.replace('Channel ',''):label}</span>)}</div>}
       <div className={compact?'min-h-0 flex-1':'h-36 w-full'}>
-        {monitorScope?<MonitorTrendChart rows={chartRows} lines={selected.lines.map(([key,label,color])=>({key,label,color,decimals:1}))} xDomain={[start,end]} gapSeconds={6.1} minSpan={10} dots={commandOnly} drawLines={!commandOnly} playheadS={playheadS} onSeek={onSeek}/>:<DocumentChartContainer>
+        {monitorScope?<MonitorTrendChart rows={chartRows} lines={selected.lines.map(([key,label,color])=>({key,label,color:label.includes('A')?'#ff7ab6':label.includes('B')?'#7dd3fc':color,decimals:1}))} xDomain={[start,end]} gapSeconds={6.1} minSpan={10} dots={commandOnly} drawLines={!commandOnly} playheadS={playheadS} onSeek={onSeek}/>:<DocumentChartContainer>
           <LineChart data={chartRows} margin={{top:5,right:12,bottom:0,left:0}} onClick={event=>{if(event?.activeLabel!=null)onSeek?.(Number(event.activeLabel));}}>
             <CartesianGrid strokeDasharray="3 3" stroke="currentColor" opacity={0.1}/>
             <XAxis dataKey="t" type="number" domain={[start,end]} allowDataOverflow tickFormatter={howlClock} tick={{fontSize:10,fill:'#94a3b8'}} minTickGap={45}/>

@@ -3,7 +3,10 @@ import { Children, cloneElement, isValidElement, useEffect, useLayoutEffect, use
 import { createPortal } from 'react-dom';
 import ResizableVideoTelemetry from './ResizableVideoTelemetry.jsx';
 import './videoTelemetryOverlays.css';
-import {VideoOverlayPreferenceScope} from './VideoOverlayPreferences.jsx';
+import './monitorNativeSurface.css';
+import {monitorCardIdentity,monitorPanelStyle} from '../lib/monitorNativeSurface.js';
+import {monitorCardScale,monitorTinyLayout} from '../lib/monitorNativeLayout.js';
+import {useOverlayCardSetting,VideoOverlayPreferenceScope} from './VideoOverlayPreferences.jsx';
 import { place, reflowOverlay,projectOverlayLayout,snapOverlayBox,OVERLAY_GRID_PX } from '../lib/videoOverlayLayout.js';
 
 const STORAGE = 'sarah.videoSync.overlays.v1';
@@ -18,7 +21,7 @@ function clean(value) {
 }
 const OPTIONS='sarah.videoSync.overlayOptions.v1';
 const restore=()=>{try{return clean(JSON.parse(localStorage.getItem(STORAGE)));}catch{return {};}};
-const readOptions=()=>{try{const value=JSON.parse(localStorage.getItem(OPTIONS));return {snap:value?.snap!==false,hidden:value?.hidden===true,opacity:Number.isFinite(value?.opacity)?clamp(value.opacity,.15,1):1};}catch{return {snap:true,hidden:false,opacity:1};}};
+const readOptions=()=>{try{const value=JSON.parse(localStorage.getItem(OPTIONS));return {snap:value?.snap!==false,hidden:value?.hidden===true,opacity:Number.isFinite(value?.opacity)&&(value?.surfaceVersion===2||value.opacity<1)?clamp(value.opacity,.15,1):.45,fadeReadings:value?.fadeReadings===true,surfaceVersion:2};}catch{return {snap:true,hidden:false,opacity:.45,fadeReadings:false,surfaceVersion:2};}};
 export function useVideoTelemetryOverlays() {
   const [preferred,setPreferred]=useState(restore),profile=useRef(preferred);
   const [options,setOptions]=useState(readOptions),optionsRef=useRef(options);optionsRef.current=options;
@@ -62,11 +65,12 @@ export function useVideoTelemetryOverlays() {
   const setSnap=value=>{const next={...optionsRef.current,snap:value};optionsRef.current=next;setOptions(next);try{localStorage.setItem(OPTIONS,JSON.stringify(next));}catch{}};
   const setVisible=value=>{const next={...optionsRef.current,hidden:!value};optionsRef.current=next;setOptions(next);try{localStorage.setItem(OPTIONS,JSON.stringify(next));}catch{}};
   const setOpacity=value=>{const next={...optionsRef.current,opacity:clamp(value,.15,1)};optionsRef.current=next;setOptions(next);try{localStorage.setItem(OPTIONS,JSON.stringify(next));}catch{}};
+  const setFadeReadings=value=>{const next={...optionsRef.current,fadeReadings:value};optionsRef.current=next;setOptions(next);try{localStorage.setItem(OPTIONS,JSON.stringify(next));}catch{}};
   const resetPositions=()=>save(Object.fromEntries(Object.entries(profile.current).map(([id,box],i)=>[id,{...box,w:id.startsWith('metric-')?.16:.27,h:id.startsWith('metric-')?.15:.22,x:.015+(i%3)*.345,y:.02+Math.floor(i/3)*.235}])));
-  return {boxes:draft||display(preferred),editing,setEditing,setVisible,resetPositions,target,setTarget,pickerTarget,setPickerTarget,update,preview,cancelPreview:()=>setDraft(null),activeId,setActiveId,toggle,options,setSnap,setOpacity,arranging:Boolean(draft),gridSize:OVERLAY_GRID_PX};
+  return {boxes:draft||display(preferred),editing,setEditing,setVisible,resetPositions,target,setTarget,pickerTarget,setPickerTarget,update,preview,cancelPreview:()=>setDraft(null),activeId,setActiveId,toggle,options,setSnap,setOpacity,setFadeReadings,arranging:Boolean(draft),gridSize:OVERLAY_GRID_PX};
 }
 
-const palette=id=>id==='cardiac'||id==='metric-heart-rate'?['#34e37e','52,227,126']:id==='autonomic'||id==='metric-rmssd'?['#ffd43b','255,212,59']:id==='metric-sdnn'?['#38c8ff','56,200,255']:id==='metric-blood-pressure'?['#ff6b8b','255,107,139']:id==='civet'?['#55e4ce','85,228,206']:id==='howl'?['#b794ff','183,148,255']:id==='phase'?['#8ca3b8','140,163,184']:['#8ca3b8','140,163,184'];
+
 const cardLabel=id=>({'metric-heart-rate':'HR','cardiac':'HR trend','autonomic':'HRV trend','metric-rmssd':'RMSSD','metric-sdnn':'SDNN','metric-blood-pressure':'Blood pressure','civet':'Pelvic pressure','phase':'Phase evidence','metrics':'Vital signs','howl':'Howl'})[id]||id.replace(/^metric-/,'').replaceAll('-',' ');
 
 function OverlayBreakout({id,label,children,onClose,target,accent,rgb}) {
@@ -156,8 +160,11 @@ function FloatingTelemetry({ id, label, children, controller }) {
     if (event.key === 'Escape') { event.stopPropagation();event.target.blur?.();event.currentTarget.blur(); }
     if (event.key === 'Delete' && event.target === event.currentTarget) { event.preventDefault(); controller.toggle(id); }
   };
-  const [accent,rgb]=palette(id);
-  return <section ref={root} data-video-overlay={id} aria-label={`${label} video overlay`} tabIndex={0} className="video-telemetry-overlay"
+  const identity=monitorCardIdentity(id),rgb=identity.rgb,accent=`rgb(${rgb})`;
+  const [pressureUnit]=useOverlayCardSetting('civet.displayUnit','mmHg',true);
+  useLayoutEffect(()=>{const node=root.current;const measure=()=>{const bounds=node.getBoundingClientRect(),scale=monitorCardScale(bounds.width,bounds.height,...identity.design);const tiny=bounds.width<170||bounds.height<112||id==='phase';node.dataset.nativeSize=tiny?'tiny':'full';const strip=monitorTinyLayout(bounds.width,bounds.height);node.style.setProperty('--native-card-scale',String(scale));node.style.setProperty('--native-strip-scale',String(strip.scale));node.style.setProperty('--native-header-font',`${tiny?Math.max(11,10*strip.scale):Math.min(16,Math.max(12,11*scale))}px`);node.style.setProperty('--native-strip-header',`${strip.headerHeight}px`);};const observer=new node.ownerDocument.defaultView.ResizeObserver(measure);observer.observe(node);measure();return()=>observer.disconnect();},[id]);
+  const opacity=(controller.options.opacity??.45)*box.opacity;
+  return <section ref={root} data-video-overlay={id} aria-label={`${label} video overlay`} tabIndex={0} className="video-telemetry-overlay monitor-native-frame"
     data-dragging={Boolean(preview)}
     onFocus={()=>controller.setActiveId(id)}
     onKeyDown={keyDown}
@@ -169,12 +176,12 @@ function FloatingTelemetry({ id, label, children, controller }) {
       else if (event.ctrlKey) start(event, 'move');
     }} {...pointerProps}
     onClickCapture={event => { if (suppressClick.current) { event.preventDefault(); event.stopPropagation(); suppressClick.current = false; } }}
-    style={{ left: `${box.x*100}%`, top: `${box.y*100}%`, width: `${box.w*100}%`, height: `${box.h*100}%`, '--overlay-accent':accent,'--overlay-accent-rgb':rgb,opacity:controller.options.opacity??1,zIndex: preview||controller.activeId===id ? 100 : 1 }}>
-    <header className="video-overlay-handlebar"><button type="button" aria-label={`Move ${label} overlay`} onClick={()=>controller.setActiveId(id)} onPointerDown={event=>start(event,'move')} onKeyDown={event=>keyboard(event,'move')} {...pointerProps}>⠿ {cardLabel(id)}</button><button type="button" aria-label={`Expand ${label} overlay`} onClick={()=>setExpanded(true)}>⤢</button></header>
-    <VideoOverlayPreferenceScope.Provider value={id}><div className="video-overlay-content monitor-tile-body" style={{ opacity: box.opacity }}>{children}</div>
+    style={{ left: `${box.x*100}%`, top: `${box.y*100}%`, width: `${box.w*100}%`, height: `${box.h*100}%`, '--overlay-accent':accent,'--overlay-accent-rgb':rgb,...monitorPanelStyle(rgb,controller.options.fadeReadings?1:opacity),opacity:controller.options.fadeReadings?opacity:1,zIndex: preview||controller.activeId===id ? 100 : 1 }}>
+    <header className="video-overlay-handlebar"><button type="button" aria-label={`Move ${label} overlay`} onClick={()=>controller.setActiveId(id)} onPointerDown={event=>start(event,'move')} onKeyDown={event=>keyboard(event,'move')} {...pointerProps}>{identity.label}<span className="monitor-native-unit">{id==='civet'?pressureUnit:identity.unit}</span></button><div data-native-toolbar-slot/><button type="button" aria-label={`Expand ${label} overlay`} onClick={()=>setExpanded(true)}>⤢</button></header>
+    <VideoOverlayPreferenceScope.Provider value={id}><div className="video-overlay-content monitor-tile-body">{children}</div>
     {expanded&&<OverlayBreakout id={id} label={label} target={controller.target} accent={accent} rgb={rgb} onClose={()=>setExpanded(false)}>{children}</OverlayBreakout>}</VideoOverlayPreferenceScope.Provider>
     <button type="button" className="video-overlay-resize" aria-label={`Resize ${label} overlay`}
-      onPointerDown={event => start(event, 'resize')} onKeyDown={event => keyboard(event,'resize')} {...pointerProps}>◢</button>
+      onPointerDown={event => start(event, 'resize')} onKeyDown={event => keyboard(event,'resize')} {...pointerProps}><svg viewBox="0 0 20 20" aria-hidden="true">{[4,8,12].map(n=><line key={n} x1={18-n} y1="18" x2="18" y2={18-n}/>)}</svg></button>
   </section>;
 }
 // Reuse the actual React cards and their callbacks, not screenshots or DOM copies.

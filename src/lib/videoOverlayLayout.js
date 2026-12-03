@@ -24,9 +24,9 @@ export function meaningfulOverlayOverlap(a,b,{width=1200,height=800,tolerancePx=
 }
 export function fitOverlayBounds(id,box,width,height) {
   if(!(width>0&&height>0))return box;
-  const metric=id.startsWith('metric-'),pressure=id==='civet';
-  const w=Math.min(1,Math.max(box.w,(metric?140:pressure?240:220)/width));
-  const h=Math.min(1,Math.max(box.h,(metric?100:pressure?170:150)/height));
+  const metric=id.startsWith('metric-')||id==='phase'||id==='hrv',pressure=id==='civet';
+  const w=Math.min(1,Math.max(box.w,(metric?76:pressure?150:140)/width));
+  const h=Math.min(1,Math.max(box.h,(metric?44:pressure?100:90)/height));
   return {...box,w,h,x:Math.max(0,Math.min(1-w,box.x)),y:Math.max(0,Math.min(1-h,box.y))};
 }
 export const overlaps = (a, b) => a.x < b.x+b.w-EPS && a.x+a.w > b.x+EPS && a.y < b.y+b.h-EPS && a.y+a.h > b.y+EPS;

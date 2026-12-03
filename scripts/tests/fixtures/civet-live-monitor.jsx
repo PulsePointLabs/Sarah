@@ -17,6 +17,6 @@ function makeLive(kind) {
 }
 function Fixture() {
   const [live, setLive] = useState(() => makeLive('strong'));
-  return <main style={{ background: '#090f14', color: 'white', padding: 12 }}><div>{['strong', 'quiet', 'pulses', 'uncertain', 'missing'].map(kind => <button key={kind} onClick={() => setLive(makeLive(kind))}>{kind}</button>)}</div><div id="wide" style={{ width: 940, height: 520, margin: 12 }}><CivetLiveCard live={live} onSetup={() => {}} /></div><div id="compact" style={{ width: 370, height: 420, margin: 12 }}><CivetLiveCard live={live} onSetup={() => {}} /></div></main>;
+  return <main style={{ background: '#090f14', color: 'white', padding: 12 }}><div>{['strong', 'quiet', 'pulses', 'uncertain', 'missing'].map(kind => <button key={kind} onClick={() => setLive(makeLive(kind))}>{kind}</button>)}</div><div id="wide" style={{ width: 940, height: 520, margin: 12 }}><CivetLiveCard native={new URLSearchParams(location.search).has('native')} live={live} onSetup={() => {}} /></div><div id="compact" style={{ width: 370, height: 420, margin: 12 }}><CivetLiveCard native={new URLSearchParams(location.search).has('native')} live={live} onSetup={() => {}} /></div></main>;
 }
 createRoot(document.getElementById('root')).render(<Fixture />);

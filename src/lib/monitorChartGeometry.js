@@ -1,3 +1,4 @@
+import {monitorSmoothValues,monitorSmoothPath} from './monitorNativeLayout.js';
 // Port of Sarah Monitor ui/Charts.kt TrendChart/niceTicks (seconds in review,
 // milliseconds in Kotlin). Rendering only; acquisition and evidence are untouched.
 export function monitorNiceTicks(low,high,count){
@@ -39,4 +40,20 @@ export function monitorBandPaths(rows,key,options,colorFor){
     previous=row;
   }
   return result;
+}
+
+// Charts.kt splits gaps BEFORE smoothing. Drawing-only values never replace samples.
+export function monitorCurveRuns(rows,key,{start,end,x,y,gapSeconds=30,breakBefore,smooth=true}={}){
+  const runs=[];let run=[],previous=null;
+  for(const row of rows){
+    if(row.t<start||row.t>end)continue;
+    if(!Number.isFinite(row[key])){previous=null;run=[];continue;}
+    if(!previous||row.t-previous.t>gapSeconds||row.t<previous.t||row.gap||breakBefore?.(previous,row)){run=[];runs.push(run);}
+    run.push(row);previous=row;
+  }
+  return runs.filter(r=>r.length).map(run=>{
+    const values=smooth?monitorSmoothValues(run.map(r=>r[key])):run.map(r=>r[key]);
+    const points=run.map((r,i)=>({x:x(r.t),y:y(values[i])}));
+    return {points,path:smooth?monitorSmoothPath(points):points.map((p,i)=>`${i?'L':'M'}${p.x.toFixed(2)},${p.y.toFixed(2)}`).join(' ')};
+  });
 }

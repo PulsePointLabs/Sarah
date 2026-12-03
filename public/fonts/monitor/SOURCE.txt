@@ -1,0 +1,3 @@
+Android fonts used by the Sarah Monitor native screenshot reference. Extracted from org.robolectric:nativeruntime-dist-compat:1.0.16.
+Jar SHA-256: 2f4e879b00eed634d0e43353ecff80db4d5ce24b3b213d1e6053cb21b0ced10f
+Fonts retain their embedded copyright. Apache 2.0 notice attached.

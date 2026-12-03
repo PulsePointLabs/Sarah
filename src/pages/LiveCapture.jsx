@@ -1,3 +1,5 @@
+import LiveMonitorTrends from '@/components/LiveMonitorTrends.jsx';
+import LiveMonitorMetric from '@/components/LiveMonitorMetric.jsx';
 import "./liveCaptureMedia.css";
 import { Button } from "@/components/ui/button";
 import BloodPressureCuffControls from "@/components/live/BloodPressureCuffControls";
@@ -1535,9 +1537,10 @@ function MetricSparkline({ values = [], color = "hsl(var(--primary))" }) {
   );
 }
 
-function MetricCard({ icon, label, value, helper, active, level, trendValues = [], large = false, display = false, beatPulse = 0, valueClassName = "" }) {
+function MetricCard({ icon, label, value, helper, active, level, trendValues = [], trendRows = [], reading, large = false, display = false, beatPulse = 0, valueClassName = "" }) {
   const hasLevel = Number.isFinite(Number(level));
   const color = hasLevel ? levelColor(level) : null;
+  if(display)return <LiveMonitorMetric label={label} value={value} helper={helper} active={active} trendRows={trendRows} reading={reading}/>;
   return (
     <div
       className={`telemetry-metric-card relative min-w-0 overflow-hidden rounded-xl border transition-shadow ${display ? "flex h-full min-h-0 flex-col justify-center p-2.5 pb-4" : large ? "min-h-[10.5rem] p-5 pb-6" : "min-h-[8rem] p-4 pb-5"} ${active ? "border-primary/40 bg-primary/8" : "border-border bg-card"} ${beatPulse ? "shadow-[0_0_30px_rgba(244,63,94,0.55)] ring-2 ring-rose-400/70" : ""}`}
@@ -1619,7 +1622,8 @@ function EmptyChartState() {
   );
 }
 
-function TrendPanel({ title, subtitle, children, empty, heightClass = "h-56", distanceView = false, fill = false, compactHeading = false }) {
+function TrendPanel({ title, subtitle, children, empty, heightClass = "h-56", distanceView = false, fill = false, compactHeading = false, nativeRows, nativeGroups, nativeMarkers }) {
+  if(fill&&nativeRows)return <LiveMonitorTrends title={title} rows={nativeRows} groups={nativeGroups} markers={nativeMarkers}/>;
   return (
     <div className={`rounded-xl border border-border bg-muted/20 p-3 ${fill ? "flex h-full min-h-0 flex-col overflow-hidden" : ""}`}>
       <div className={fill ? "telemetry-trend-heading mb-1.5 shrink-0" : "mb-3"}>
@@ -7490,7 +7494,7 @@ export default function LiveCapture({ phoneOnly = false, onExitPhoneCapture } = 
           <div aria-label="Media review live telemetry" data-display={focusView} data-body-exploration={captureIsBodyExploration} className={`media-live-sidebar ${focusView ? "min-h-0 overflow-y-auto pr-1" : "xl:sticky xl:top-4 xl:max-h-[calc(100vh-9rem)] xl:overflow-y-auto"}`}>
             <div className="grid auto-rows-fr grid-cols-2 items-stretch gap-2">
               <CompactStat compact label="Current HR" value={fmtNumber(displayedHr, 0)} helper="bpm" level={currentHrLevel} emphasis beatPulse={visibleHeartbeatPulseId} />
-              <CompactStat compact label="Blood Pressure" value={latestBpValue} helper={latestBpHelper} emphasis />
+              <CompactStat compact label="Blood Pressure" reading={displayedBp} value={latestBpValue} helper={latestBpHelper} emphasis />
               <CompactStat compact label="Max HR" value={fmtNumber(maxHr, 0)} helper="session peak" level={hrLevelPercent(maxHr, hrTelemetry?.baselineHr)} emphasis />
               {!captureIsBodyExploration && (
                 <>
@@ -7520,7 +7524,7 @@ export default function LiveCapture({ phoneOnly = false, onExitPhoneCapture } = 
 
             <div className="media-live-pressure" hidden={!civetEnabled}><CivetLiveCard live={civet} compact onSetup={() => {setCivetEnabled(true);setCivetSetupOpen(true);}} /></div>
 
-            <TrendPanel title="HR Trend" empty={!hasHrTrend} heightClass="h-64" distanceView fill={focusView} compactHeading>
+            <TrendPanel nativeRows={telemetryHistory} nativeGroups={[[{key:'hr',label:'HR · bpm',color:'#34e37e'},{key:'hrSmoothed',label:'Smoothed HR',color:'#ec4899'},{key:'baseline',label:'Baseline',color:'#8ca3b8',dash:'4 3'}]]} nativeMarkers={visiblePhaseMarkers} title="HR Trend" empty={!hasHrTrend} heightClass="h-64" distanceView fill={focusView} compactHeading>
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart data={telemetryHistory} margin={{ top: 8, right: 8, bottom: 0, left: -22 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" opacity={0.35} />
@@ -10175,8 +10179,8 @@ export default function LiveCapture({ phoneOnly = false, onExitPhoneCapture } = 
         {telemetryPanelEnabled("howl") && renderTelemetryDashboardPanel("howl", <HowlLiveCard sample={howlTelemetry} onControls={()=>setHowlQuickModalOpen(true)}/>)}
 
         {telemetryPanelEnabled("vitals") && renderTelemetryDashboardPanel("vitals", <div className={focusView ? "telemetry-vitals-grid h-full min-h-0 gap-2 overflow-hidden" : `grid h-full min-h-0 auto-rows-fr grid-cols-2 gap-2 overflow-hidden sm:grid-cols-3 ${telemetryEmgLive || hrTelemetry?.source === "direct_h10" ? "lg:grid-cols-4 xl:grid-cols-5" : "lg:grid-cols-3"}`} style={{ order: telemetryPanelOrder("vitals") }}>
-          <MetricCard icon={<HeartPulse className="w-4 h-4" />} label="Current HR" value={fmtNumber(displayedHr, 0)} helper={recentHrPacket ? "Live H10 / heart-rate feed" : "Signal stale · check sensor connection"} active={displayedHr != null} level={currentHrLevel} trendValues={telemetryTrendValues(telemetryHistory, "hr", displayedHr)} large display={focusView} beatPulse={visibleHeartbeatPulseId} />
-          <MetricCard icon={<Activity className="w-4 h-4" />} label="Blood Pressure" value={latestBpValue} helper={latestBpHelper} active={Boolean(displayedBp)} valueClassName={focusView ? "!text-[clamp(1.75rem,2.8vw,4rem)]" : "!text-[clamp(2rem,8vw,3rem)]"} large display={focusView} />
+          <MetricCard icon={<HeartPulse className="w-4 h-4" />} label="Current HR" value={fmtNumber(displayedHr, 0)} helper={recentHrPacket ? "Live H10 / heart-rate feed" : "Signal stale · check sensor connection"} active={displayedHr != null} level={currentHrLevel} trendValues={telemetryTrendValues(telemetryHistory, "hr", displayedHr)} trendRows={telemetryHistory.filter(row=>Number.isFinite(row.hr)).map(row=>({t:row.ts/1000,v:row.hr}))} large display={focusView} beatPulse={visibleHeartbeatPulseId} />
+          <MetricCard icon={<Activity className="w-4 h-4" />} label="Blood Pressure" reading={displayedBp} value={latestBpValue} helper={latestBpHelper} active={Boolean(displayedBp)} valueClassName={focusView ? "!text-[clamp(1.75rem,2.8vw,4rem)]" : "!text-[clamp(2rem,8vw,3rem)]"} large display={focusView} />
           {!captureIsBodyExploration && (
             <>
               <MetricCard
@@ -10186,7 +10190,7 @@ export default function LiveCapture({ phoneOnly = false, onExitPhoneCapture } = 
                 helper={`${monitoringHelper} · ${monitoringPrediction.nearClimaxBeforeCaps > monitoringPrediction.nearClimaxAfterCaps ? `Gated: ${monitoringPrediction.buildDurationSec}s build, ${monitoringPrediction.confirmationCount} supporting cues` : monitoringPrediction.confidenceBand} · ${nearClimaxEpisodeCount} high-probability episode${nearClimaxEpisodeCount === 1 ? "" : "s"}`}
                 active={displayedNearClimax >= 42}
                 level={displayedNearClimax}
-                trendValues={telemetryTrendValues(telemetryHistory, "nearClimax", displayedNearClimax)}
+                trendValues={telemetryTrendValues(telemetryHistory, "nearClimax", displayedNearClimax)} trendRows={telemetryHistory.filter(row=>Number.isFinite(row.nearClimax)).map(row=>({t:row.ts/1000,v:row.nearClimax}))}
                 large
                 display={focusView}
               />
@@ -10196,16 +10200,16 @@ export default function LiveCapture({ phoneOnly = false, onExitPhoneCapture } = 
             <MetricCard icon={<Activity className="w-4 h-4" />} label="HR response"
               value={hrResponseDelta == null ? "--" : `${hrResponseDelta > 0 ? "+" : ""}${fmtNumber(hrResponseDelta, 0)}`}
               helper="bpm from personal baseline" active={hrResponseDelta != null}
-              trendValues={physiologyChartData.map(point => point.hrDelta).filter(value => value != null)} large display={focusView} />
+              trendValues={physiologyChartData.map(point => point.hrDelta).filter(value => value != null)} trendRows={physiologyChartData.filter(row=>Number.isFinite(row.hrDelta)).map(row=>({t:row.ts/1000,v:row.hrDelta}))} large display={focusView} />
             <MetricCard icon={<Activity className="w-4 h-4" />} label="HR change"
               value={hrChange30s == null ? "--" : `${hrChange30s > 0 ? "+" : ""}${fmtNumber(hrChange30s, 0)}`}
               helper="bpm change over the last 30 seconds" active={hrChange30s != null} large display={focusView} />
           </>}
           {hrTelemetry?.source === "direct_h10" && (
             <>
-              <MetricCard icon={<HeartPulse className="w-4 h-4" />} label="RR Samples" value={fmtNumber(displayedRrCount, 0)} helper="rolling H10 interval window" active={Number(displayedRrCount) > 0} level={Math.min(100, (Number(displayedRrCount) || 0) * 1.25)} trendValues={telemetryTrendValues(telemetryHistory, "rrCount", displayedRrCount)} large display={focusView} />
-              <MetricCard icon={<Activity className="w-4 h-4" />} label="RMSSD" value={fmtNumber(displayedRmssd, 1)} helper={hrvQuality ? `HRV quality: ${hrvQuality}` : "holding last valid RR window"} active={displayedRmssd != null} level={hrvQuality === "high" ? 90 : hrvQuality === "moderate" ? 65 : hrvQuality === "low" ? 35 : 0} trendValues={telemetryTrendValues(telemetryHistory, "hrvRmssd", displayedRmssd)} large display={focusView} />
-              <MetricCard icon={<Activity className="w-4 h-4" />} label="SDNN" value={fmtNumber(displayedSdnn, 1)} helper={hrvQuality ? `HRV quality: ${hrvQuality}` : "holding last valid RR window"} active={displayedSdnn != null} level={hrvQuality === "high" ? 90 : hrvQuality === "moderate" ? 65 : hrvQuality === "low" ? 35 : 0} trendValues={telemetryTrendValues(telemetryHistory, "hrvSdnn", displayedSdnn)} large display={focusView} />
+              <MetricCard icon={<HeartPulse className="w-4 h-4" />} label="RR Samples" value={fmtNumber(displayedRrCount, 0)} helper="rolling H10 interval window" active={Number(displayedRrCount) > 0} level={Math.min(100, (Number(displayedRrCount) || 0) * 1.25)} trendValues={telemetryTrendValues(telemetryHistory, "rrCount", displayedRrCount)} trendRows={telemetryHistory.filter(row=>Number.isFinite(row.rrCount)).map(row=>({t:row.ts/1000,v:row.rrCount}))} large display={focusView} />
+              <MetricCard icon={<Activity className="w-4 h-4" />} label="RMSSD" value={fmtNumber(displayedRmssd, 1)} helper={hrvQuality ? `HRV quality: ${hrvQuality}` : "holding last valid RR window"} active={displayedRmssd != null} level={hrvQuality === "high" ? 90 : hrvQuality === "moderate" ? 65 : hrvQuality === "low" ? 35 : 0} trendValues={telemetryTrendValues(telemetryHistory, "hrvRmssd", displayedRmssd)} trendRows={telemetryHistory.filter(row=>Number.isFinite(row.hrvRmssd)).map(row=>({t:row.ts/1000,v:row.hrvRmssd}))} large display={focusView} />
+              <MetricCard icon={<Activity className="w-4 h-4" />} label="SDNN" value={fmtNumber(displayedSdnn, 1)} helper={hrvQuality ? `HRV quality: ${hrvQuality}` : "holding last valid RR window"} active={displayedSdnn != null} level={hrvQuality === "high" ? 90 : hrvQuality === "moderate" ? 65 : hrvQuality === "low" ? 35 : 0} trendValues={telemetryTrendValues(telemetryHistory, "hrvSdnn", displayedSdnn)} trendRows={telemetryHistory.filter(row=>Number.isFinite(row.hrvSdnn)).map(row=>({t:row.ts/1000,v:row.hrvSdnn}))} large display={focusView} />
               {!hiddenTelemetryItems.includes("metric:Respiration") && (
               <MetricCard
                 icon={<Activity className="w-4 h-4" />}
@@ -10214,7 +10218,7 @@ export default function LiveCapture({ phoneOnly = false, onExitPhoneCapture } = 
                 helper={h10Respiration.available ? `breaths/min · ${h10Respiration.confidence} confidence${h10Respiration.possibleBreathHold ? " · possible 4 s hold" : ""}` : h10RawStreamsActive ? `withheld · ${(h10Respiration.reason || "collecting sensor window").replaceAll?.("_", " ")}` : "ECG and accelerometer stream unavailable"}
                 active={h10Respiration.available}
                 level={h10Respiration.available ? (h10Respiration.confidence === "high" ? 90 : 65) : 0}
-                trendValues={telemetryTrendValues(telemetryHistory, "respirationBpm", displayedRespiration)}
+                trendValues={telemetryTrendValues(telemetryHistory, "respirationBpm", displayedRespiration)} trendRows={telemetryHistory.filter(row=>Number.isFinite(row.respirationBpm)).map(row=>({t:row.ts/1000,v:row.respirationBpm}))}
                 large
                 display={focusView}
                 valueClassName={!h10Respiration.available && focusView ? "!text-[clamp(1.6rem,2.4vw,3.25rem)]" : ""}
@@ -10228,7 +10232,7 @@ export default function LiveCapture({ phoneOnly = false, onExitPhoneCapture } = 
                 helper={h10Motion.available ? `mg RMS · ${(h10Motion.class || "").replaceAll?.("_", " ")}` : h10RawStreamsActive ? "collecting H10 accelerometer window" : "H10 accelerometer stream unavailable"}
                 active={h10Motion.available}
                 level={h10Motion.available ? Math.min(100, Number(h10Motion.dynamicRmsMilliG || 0) / 3.6) : 0}
-                trendValues={telemetryTrendValues(telemetryHistory, "motionRms", displayedMotion)}
+                trendValues={telemetryTrendValues(telemetryHistory, "motionRms", displayedMotion)} trendRows={telemetryHistory.filter(row=>Number.isFinite(row.motionRms)).map(row=>({t:row.ts/1000,v:row.motionRms}))}
                 large
                 display={focusView}
                 valueClassName={!h10Motion.available && focusView ? "!text-[clamp(1.6rem,2.4vw,3.25rem)]" : ""}
@@ -10243,7 +10247,7 @@ export default function LiveCapture({ phoneOnly = false, onExitPhoneCapture } = 
                 helper={captureIsBodyExploration ? "bpm below the recent observed HR peak" : h10Recovery.available ? `bpm from ${fmtNumber(h10Recovery.peakHr, 0)} peak · ${fmtNumber(h10Recovery.secondsSincePeak, 0)} s` : "learns after a sustained HR peak"}
                 active={h10Recovery.available}
                 level={h10Recovery.available ? Math.min(100, Number(h10Recovery.currentDropBpm || 0) * 5) : 0}
-                trendValues={telemetryTrendValues(telemetryHistory, "recoveryDropBpm", displayedRecoveryDrop)}
+                trendValues={telemetryTrendValues(telemetryHistory, "recoveryDropBpm", displayedRecoveryDrop)} trendRows={telemetryHistory.filter(row=>Number.isFinite(row.recoveryDropBpm)).map(row=>({t:row.ts/1000,v:row.recoveryDropBpm}))}
                 large
                 display={focusView}
                 valueClassName={!h10Recovery.available && focusView ? "!text-[clamp(1.6rem,2.4vw,3.25rem)]" : ""}
@@ -10252,8 +10256,8 @@ export default function LiveCapture({ phoneOnly = false, onExitPhoneCapture } = 
           )}
           {telemetryEmgLive && (
             <>
-              <MetricCard icon={<Activity className="w-4 h-4" />} telemetryId="emg-left" label={emgNames[0] || selectedEmgConfig.leftLabel} value={`${fmtNumber(displayedLeftEmg)}%`} helper={selectedEmgConfig.leftHelper} active={displayedLeftEmg != null} level={leftEmgLevel} trendValues={telemetryTrendValues(telemetryHistory, "left", displayedLeftEmg)} large display={focusView} />
-              {emgTelemetry?.right_pct != null && <MetricCard icon={<Activity className="w-4 h-4" />} telemetryId="emg-right" label={emgNames[1] || selectedEmgConfig.rightLabel} value={`${fmtNumber(displayedRightEmg)}%`} helper={emgTelemetry?.right_pct != null ? `diff ${fmtNumber(emgTelemetry?.diff_pct)}%` : selectedEmgConfig.rightHelper} active={displayedRightEmg != null} level={rightEmgLevel} trendValues={telemetryTrendValues(telemetryHistory, "right", displayedRightEmg)} large display={focusView} />}
+              <MetricCard icon={<Activity className="w-4 h-4" />} telemetryId="emg-left" label={emgNames[0] || selectedEmgConfig.leftLabel} value={`${fmtNumber(displayedLeftEmg)}%`} helper={selectedEmgConfig.leftHelper} active={displayedLeftEmg != null} level={leftEmgLevel} trendValues={telemetryTrendValues(telemetryHistory, "left", displayedLeftEmg)} trendRows={telemetryHistory.filter(row=>Number.isFinite(row.left)).map(row=>({t:row.ts/1000,v:row.left}))} large display={focusView} />
+              {emgTelemetry?.right_pct != null && <MetricCard icon={<Activity className="w-4 h-4" />} telemetryId="emg-right" label={emgNames[1] || selectedEmgConfig.rightLabel} value={`${fmtNumber(displayedRightEmg)}%`} helper={emgTelemetry?.right_pct != null ? `diff ${fmtNumber(emgTelemetry?.diff_pct)}%` : selectedEmgConfig.rightHelper} active={displayedRightEmg != null} level={rightEmgLevel} trendValues={telemetryTrendValues(telemetryHistory, "right", displayedRightEmg)} trendRows={telemetryHistory.filter(row=>Number.isFinite(row.right)).map(row=>({t:row.ts/1000,v:row.right}))} large display={focusView} />}
             </>
           )}
         </div>)}
@@ -10404,6 +10408,7 @@ export default function LiveCapture({ phoneOnly = false, onExitPhoneCapture } = 
         {telemetryPanelEnabled("threshold") && directH10Source && (
           renderTelemetryDashboardPanel("threshold", <div className="h-full min-h-0">
             <TrendPanel
+              nativeRows={physiologyChartData} nativeGroups={captureIsBodyExploration?[[{key:'hrDelta',label:'HR change · bpm',color:'#34e37e'}],[{key:'hrvRmssd',label:'RMSSD · ms',color:'#ffd43b'}]]:[[{key:'nearClimax',label:'Approach',color:'#fb7185'},{key:'plateau',label:'Plateau',color:'#ffd43b'},{key:'controllerConfidence',label:'Trust',color:'#38c8ff'},{key:'recovery',label:'Recovery',color:'#55e4ce'},{key:'howlDose',label:'Howl dose %',color:'#e879f9'}]]}
               title={captureIsBodyExploration ? "Procedure Response Trend" : "Threshold Load Matrix"}
               subtitle={captureIsBodyExploration ? "HR change from baseline (bpm) and measured RMSSD (ms)" : "Approach, sustained plateau, controller trust, recovery, and normalized Howl dose"}
               empty={!hasThresholdPhysiologyTrend}
@@ -10451,7 +10456,7 @@ export default function LiveCapture({ phoneOnly = false, onExitPhoneCapture } = 
 
         {telemetryPanelEnabled("respiratory") && directH10Source && (renderTelemetryDashboardPanel("respiratory", <div className="h-full min-h-0">
             <TrendPanel
-              title="Respiratory & Somatic Response"
+              nativeRows={physiologyChartData} nativeGroups={[[{key:'respirationBpm',label:'Respiration · /min',color:'#55e4ce'}],[{key:'motionLoad',label:'Chest motion load',color:'#38c8ff'},{key:'breathHoldBand',label:'Possible hold',color:'#ff9f43'},{key:'signalConfidence',label:'Signal confidence',color:'#4ade80'}]]} title="Respiratory & Somatic Response"
               subtitle="Quality-gated breathing estimate, chest movement load, and possible breath-hold windows"
               empty={!hasThresholdPhysiologyTrend}
               heightClass="h-80 md:h-[24rem]"
@@ -10484,7 +10489,7 @@ export default function LiveCapture({ phoneOnly = false, onExitPhoneCapture } = 
 
         <div className="contents">
         {telemetryPanelEnabled("cardiac") && renderTelemetryDashboardPanel("cardiac", <div className="h-full min-h-0" style={{ order: telemetryPanelOrder("cardiac") }}>
-        <TrendPanel title="Cardiac & Autonomic Trend" subtitle={captureIsBodyExploration ? "Heart rate, baseline, RMSSD and SDNN during procedure review" : "Heart rate, smoothed baseline, RMSSD, SDNN, and session approach load"} empty={!hasHrTrend} heightClass={distanceTelemetryView ? "h-80 md:h-[26rem]" : "h-72 md:h-80"} distanceView={distanceTelemetryView} fill={focusView}>
+        <TrendPanel nativeRows={telemetryHistory} nativeGroups={[[{key:'hr',label:'HR · bpm',color:'#34e37e'},{key:'hrSmoothed',label:'Smoothed HR',color:'#ec4899'},{key:'baseline',label:'Baseline',color:'#8ca3b8',dash:'4 3'}],[{key:'hrvRmssd',label:'RMSSD · ms',color:'#ffd43b'},{key:'hrvSdnn',label:'SDNN · ms',color:'#38c8ff'}],...(!captureIsBodyExploration?[[{key:'nearClimax',label:'Approach',color:'#ff9f43'}]]:[])]} nativeMarkers={visiblePhaseMarkers} title="Cardiac & Autonomic Trend" subtitle={captureIsBodyExploration ? "Heart rate, baseline, RMSSD and SDNN during procedure review" : "Heart rate, smoothed baseline, RMSSD, SDNN, and session approach load"} empty={!hasHrTrend} heightClass={distanceTelemetryView ? "h-80 md:h-[26rem]" : "h-72 md:h-80"} distanceView={distanceTelemetryView} fill={focusView}>
           <ResponsiveContainer width="100%" height="100%">
             <LineChart data={telemetryHistory} margin={{ top: 8, right: 12, bottom: 0, left: -18 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" opacity={0.45} />
@@ -10516,9 +10521,9 @@ export default function LiveCapture({ phoneOnly = false, onExitPhoneCapture } = 
         </TrendPanel>
         </div>)}
 
-        {telemetryPanelEnabled("civet") && renderTelemetryDashboardPanel("civet", <div className="h-full min-h-0" style={{ minHeight: focusView ? 0 : 420 }}><CivetLiveCard live={civet} onSetup={() => {setCivetEnabled(true);setCivetSetupOpen(true);}} /></div>)}
+        {telemetryPanelEnabled("civet") && renderTelemetryDashboardPanel("civet", <div className="h-full min-h-0" style={{ minHeight: focusView ? 0 : 420 }}><CivetLiveCard native={focusView} live={civet} onSetup={() => {setCivetEnabled(true);setCivetSetupOpen(true);}} /></div>)}
         {telemetryPanelEnabled("emg") && telemetryEmgLive && (
-          renderTelemetryDashboardPanel("emg", <div className="h-full min-h-0" style={{ order: telemetryPanelOrder("emg") }}><TrendPanel title={selectedEmgConfig.trendTitle} subtitle={selectedEmgConfig.trendSubtitle} empty={!hasEmgTrend} heightClass={distanceTelemetryView ? "h-80 md:h-[26rem]" : "h-64 md:h-72"} distanceView={distanceTelemetryView} fill={focusView}>
+          renderTelemetryDashboardPanel("emg", <div className="h-full min-h-0" style={{ order: telemetryPanelOrder("emg") }}><TrendPanel nativeRows={telemetryHistory} nativeGroups={[[{key:'left',label:emgNames[0]||selectedEmgConfig.leftLabel,color:'#ff7ab6'},{key:'right',label:emgNames[1]||selectedEmgConfig.rightLabel,color:'#7dd3fc'}]]} title={selectedEmgConfig.trendTitle} subtitle={selectedEmgConfig.trendSubtitle} empty={!hasEmgTrend} heightClass={distanceTelemetryView ? "h-80 md:h-[26rem]" : "h-64 md:h-72"} distanceView={distanceTelemetryView} fill={focusView}>
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={telemetryHistory} margin={{ top: 8, right: 12, bottom: 0, left: -18 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" opacity={0.45} />

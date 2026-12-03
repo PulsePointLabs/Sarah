@@ -1,8 +1,11 @@
 import {createPortal} from "react-dom";
 import MonitorTrendChart from './MonitorTrendChart.jsx';
 import './reviewMonitorCards.css';
-import {useOverlayCardSetting} from './VideoOverlayPreferences.jsx';
-import { useMemo, useRef, useState, useEffect } from "react";
+import MonitorStatChips from './MonitorStatChips.jsx';
+import MonitorNativeStrip from './MonitorNativeStrip.jsx';
+import {monitorTrendStrength} from '../lib/monitorNativeLayout.js';
+import {useOverlayCardSetting,VideoOverlayPreferenceScope} from './VideoOverlayPreferences.jsx';
+import { useContext,useLayoutEffect,useMemo, useRef, useState, useEffect } from "react";
 import { buildPhaseEvidence, phaseEvidenceAt, PHASE_COLORS as COLORS, savedPhaseMarkers } from "../lib/videoSyncPhaseEvidence.js";
 
 import { buildLoadEvidence } from "../lib/videoSyncLoadEvidence.js";
@@ -11,7 +14,10 @@ const clock = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStar
 const signed = (v) => `${v >= 0 ? "+" : ""}${v.toFixed(1)}`;
 
 export default function VideoSyncPhaseCard({ timelineRows, session, playheadS, xDomain, onSeek, evidenceModel, physiologicalLoad = false }) {
+  const scope=useContext(VideoOverlayPreferenceScope),floating=!!scope&&!scope.startsWith('dashboard-');
   const plotRef = useRef(null),evidenceDialog=useRef(null);
+  const [phaseSize,setPhaseSize]=useState({width:320,height:200});
+  useLayoutEffect(()=>{const node=plotRef.current,observer=new node.ownerDocument.defaultView.ResizeObserver(()=>{const r=node.getBoundingClientRect();if(r.width&&r.height)setPhaseSize(old=>old.width===r.width&&old.height===r.height?old:{width:r.width,height:r.height});});observer.observe(node);return()=>observer.disconnect();},[]);
   const [evidenceOpen,setEvidenceOpen]=useState(false);
   useEffect(()=>{if(evidenceOpen)evidenceDialog.current?.showModal();},[evidenceOpen]);
   const [colorCue, setColorCue] = useOverlayCardSetting('phase.colorCue',true);
@@ -23,21 +29,28 @@ export default function VideoSyncPhaseCard({ timelineRows, session, playheadS, x
   const elapsedMoments = model.moments.filter((m) => m.detectedAt <= playheadS);
   const previous = elapsedMoments.at(-1);
   const latestMarker = markers.filter((m) => m.t <= playheadS).at(-1);
-  const color = COLORS[current.phase];
+  const color = ({unavailable:'#64748b',warming:'#38c8ff',baseline:'#8ca3b8',build:'#4ade80',plateau:'#ffd43b',approach:'#ff9f43',recovery:'#55e4ce'})[current.phase]||COLORS[current.phase];
+  useEffect(()=>{plotRef.current?.closest('.monitor-native-frame')?.style.setProperty('--monitor-live-color',color);},[color]);
+  const phaseLabel=({unavailable:'No data',warming:'Warming',baseline:physiologicalLoad?'Resting':'Baseline',build:physiologicalLoad?'HR up':'Building',plateau:physiologicalLoad?'Sustained':'Plateau',approach:'Approach',recovery:'Recovery'})[current.phase];
+  const phaseFont=Math.max(14,Math.min(phaseSize.width/(Math.max(6,phaseLabel.length)*.62),Math.max(20,phaseSize.height-60)*.62,64));
+  const stripRows=model.points.filter(p=>p.t<=playheadS&&p.t>=playheadS-120),stripField=physiologicalLoad?'load':'approach';
   return (
-    <section ref={plotRef} aria-label={physiologicalLoad ? "Physiological load at playhead" : "Phase evidence at playhead"} className="review-monitor-phase video-phase-card"
+    <section ref={plotRef} aria-label={physiologicalLoad ? "Physiological load at playhead" : "Phase evidence at playhead"} className="review-monitor-phase video-phase-card" data-native-phase-strip={floating}
       style={{'--phase-color':color,'--phase-cue-fill':colorCue?`${color}12`:'transparent'}}>
-      <header className="review-monitor-heading"><span className="review-phase-state">{({unavailable:'No recent data',warming:'Gathering evidence',baseline:physiologicalLoad?'Resting':'Baseline',build:physiologicalLoad?'Rising load':'Building',plateau:physiologicalLoad?'Sustained load':'Plateau',approach:'Approach candidate',recovery:'Recovery'})[current.phase]}</span><button type="button" onClick={()=>setEvidenceOpen(true)}>Details</button></header>
-      <div className="review-phase-readings">
-        {[[physiologicalLoad?'Load':'Approach',physiologicalLoad?current.load:current.approach,'#fb7185'],[physiologicalLoad?'Sustained':'Plateau',current.plateau,'#fbbf24'],['Recovery',current.recovery,'#38bdf8']].map(([label,value,color])=><div key={label} style={{'--series-color':color}}><span>{label}</span><strong>{value==null?'—':Math.round(value)}<small>/100</small></strong></div>)}
-        <div className="review-phase-delta"><span>HR vs rest</span><strong>{current.delta!=null?signed(current.delta):'—'}<small> bpm</small></strong></div>
-      </div>
-      <MonitorTrendChart rows={model.points} lines={[{key:physiologicalLoad?'load':'approach',label:physiologicalLoad?'Load':'Approach',color:'#fb7185'},{key:'plateau',label:physiologicalLoad?'Sustained':'Plateau',color:'#fbbf24'},{key:'recovery',label:'Recovery',color:'#38bdf8'}]} xDomain={[start,end]} fixedBounds={[-3,103]} playheadS={playheadS} onSeek={onSeek} gapSeconds={5} markers={markers}/>
+      {floating?<><button className="monitor-native-detail-button" aria-label="Phase details" onClick={()=>setEvidenceOpen(true)}>•••</button><MonitorNativeStrip value={phaseLabel} chars={9} color={color} strength={monitorTrendStrength(stripRows,stripField,playheadS,12)} rows={stripRows} field={stripField} at={playheadS} extras={[{label:physiologicalLoad?'Load':'Approach',value:(physiologicalLoad?current.load:current.approach)==null?'—':Math.round(physiologicalLoad?current.load:current.approach),color:'#fb7185'},{label:physiologicalLoad?'Sustained':'Plateau',value:current.plateau??'—',color:'#ffd43b'},{label:'Recovery',value:current.recovery??'—',color:'#38bdf8'},{label:'HR',value:current.delta==null?'—':signed(current.delta)}]}/></>:<>
+      <button className="monitor-native-detail-button" aria-label="Phase details" onClick={()=>setEvidenceOpen(true)}>•••</button>
+      <div className="monitor-native-phase-name" style={{color,fontSize:phaseFont}}>{phaseLabel}</div>
+      <div className="monitor-native-phase-note">{current.delta==null?'Learning your baseline…':`HR ${signed(current.delta)} vs rest · ${current.slope>1?'rising':current.slope<-1?'falling':'steady'}`}</div>
+      <div className="monitor-native-phase-ribbon">{stripRows.filter(p=>p.phase).map((point,i)=><span key={i} style={{background:COLORS[point.phase]}}/>)}</div>
+      <MonitorStatChips items={[[physiologicalLoad?'Load':'Approach',physiologicalLoad?current.load:current.approach,'#fb7185'],[physiologicalLoad?'Sustained':'Plateau',current.plateau,'#ffd43b'],['Recovery',current.recovery,'#55e4ce']].map(([label,value,color])=>({label,value:value==null?'—':Math.round(value),color}))}/>
+
+      </>}
       <div className="video-phase-details">
         {evidenceOpen&&createPortal(<dialog ref={evidenceDialog} className="video-phase-evidence-dialog" aria-label="Phase evidence details" onCancel={()=>setEvidenceOpen(false)} onKeyDown={event=>event.stopPropagation()}>
         <header><b>Evidence & key moments</b><button type="button" onClick={()=>setEvidenceOpen(false)}>Close evidence</button></header>
         <button type="button" aria-pressed={colorCue} onClick={()=>setColorCue(!colorCue)}>Phase color: {colorCue?'on':'off'}</button>
         <p className="text-[9px] text-muted-foreground">{physiologicalLoad ? "Relative cardiac-load estimate from HR elevation, HR trend and usable HRV change. Not a measure of pain or whole-body exertion. Scores follow saved samples." : "Review heuristic, not a calibrated climax probability. Scores follow saved samples."}</p>
+        <div style={{height:220}}><MonitorTrendChart rows={model.points} lines={[{key:stripField,label:physiologicalLoad?'Load':'Approach',color:'#fb7185'},{key:'plateau',label:'Plateau',color:'#ffd43b'},{key:'recovery',label:'Recovery',color:'#38bdf8'}]} xDomain={[start,end]} fixedBounds={[-3,103]} playheadS={playheadS} onSeek={onSeek} gapSeconds={5} markers={markers}/></div>
         <p>HR versus resting reference: {current.delta!=null?`${signed(current.delta)} bpm`:'unavailable'}.</p>
         {current.reason && <p className="mt-1">{current.reason}</p>}
         {previous && <button type="button" onClick={() => onSeek?.(previous.t)} className="review-detail-action">

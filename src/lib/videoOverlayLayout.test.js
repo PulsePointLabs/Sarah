@@ -12,7 +12,7 @@ test('grid snaps geometry, honors readable floors and allows a precise override'
  const original={x:.103,y:.067,w:.24,h:.25,opacity:.83};
  const moved=snapOverlayBox('metric-heart-rate',original,1200,800);assert.equal(moved.x*1200,120);assert.equal(moved.y*800,48);assert.equal(moved.opacity,.83);
  const fine=snapOverlayBox('metric-heart-rate',original,1200,800,{enabled:false});assert.equal(fine.x,original.x);
- const resized=snapOverlayBox('phase',{...original,w:.1,h:.1},1200,800,{mode:'resize'});assert.ok(resized.w*1200>=219.99&&resized.h*800>=149.99);assert.ok(resized.h*800<=168);
+ const resized=snapOverlayBox('phase',{...original,w:.1,h:.1},1200,800,{mode:'resize'});assert.ok(resized.w*1200>=75.99&&resized.h*800>=43.99);assert.ok(resized.w*1200<=144&&resized.h*800<=96);
 });
 
 test('edge wiggle does not move neighbors; deliberate overlaps move them to a nearby grid position',()=>{

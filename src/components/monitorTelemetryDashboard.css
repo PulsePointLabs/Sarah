@@ -13,55 +13,12 @@
 .monitor-tile-heading>button:not(:first-child){font-size:20px;min-width:26px}
 .monitor-tile-body{flex:1;min-height:0;min-width:0;container-type:size;display:flex;flex-direction:column;padding:4px 6px;box-sizing:border-box;overflow:hidden}
 .monitor-tile-body>*{height:100%!important;min-height:0!important;width:100%;box-sizing:border-box;background:transparent!important;border:0!important;padding:0!important;box-shadow:none!important;border-radius:0!important}
-.monitor-tile-body :is(p,span,b,button,summary,label){font-size:clamp(14px,2.5cqw,18px);line-height:1.18}
-.monitor-layout .monitor-tile-body :is(p,span,b,button,summary,label){font-size:clamp(14px,2.5cqw,18px)!important;line-height:1.18}
-.monitor-tile-body .recharts-cartesian-axis-tick text{font-size:12px;fill:#8ca3b8}
-.monitor-layout .monitor-tile-body .recharts-cartesian-axis-tick text{font-size:12px!important}
-.monitor-tile-body .recharts-cartesian-grid line{stroke:#13202e}
-.monitor-tile-body>[data-sidebar-section]>div:first-child{flex-wrap:wrap;gap:3px;margin-bottom:3px}
-.monitor-tile-body>[data-sidebar-section]>div:first-child>p:first-child{display:none}
-.monitor-tile-body>[data-sidebar-section]>div:first-child>div{margin-left:auto;flex-wrap:wrap}
-.monitor-tile-body .telemetry-metric-card{display:flex;flex-direction:column;justify-content:center;align-items:stretch;gap:2px}
-.monitor-tile-body .telemetry-metric-card>div:first-child{display:none}
-.monitor-tile-body .monitor-metric-value{font-size:clamp(32px,min(30cqw,50cqh),150px)!important;line-height:1;letter-spacing:-.04em;flex:1;display:flex;align-items:center;justify-content:center;margin:0;font-weight:600}
-.monitor-tile-body .monitor-metric-value>span{font-size:14px!important;letter-spacing:0;margin-left:4px}
-.monitor-layout .monitor-tile-body .monitor-metric-value{font-size:var(--monitor-value,48px)!important}
-@container(max-height:85px){.monitor-tile-body .telemetry-metric-card>p:not(.monitor-metric-value){display:none}.monitor-layout .monitor-tile-body .monitor-metric-value{font-size:clamp(28px,min(var(--monitor-value,48px),70cqh),100px)!important}}
-.monitor-tile-body .telemetry-metric-card>p:not(.monitor-metric-value){text-align:center;margin:0;background:#102521;border:1px solid #203f34;border-radius:4px;padding:3px}
-.monitor-tile-body .telemetry-metric-card>p:last-child{display:none}
-.monitor-tile[data-monitor-section="metric:Heart Rate"] .monitor-metric-value,.monitor-tile[data-monitor-section="metric:RMSSD"] .monitor-metric-value,.monitor-tile[data-monitor-section="metric:SDNN"] .monitor-metric-value{color:#34e37e;text-shadow:0 0 14px #34e37e30}
-.monitor-tile[data-monitor-section=autonomic] .text-teal-500{color:#ffd43b}.monitor-tile[data-monitor-section=autonomic] .text-violet-500{color:#38c8ff}
-.monitor-tile-body .video-phase-card{display:flex!important;flex-direction:column;gap:3px}
-.monitor-tile-body .video-phase-card>svg{flex:1;min-height:45px!important;height:100%;width:100%}
-.monitor-tile-body .video-phase-card>*{margin:0!important;flex-shrink:0}
-.monitor-tile-body .video-phase-card>div:first-child{display:flex;flex-wrap:wrap;gap:3px}
-.monitor-tile-body .video-phase-card h3,.monitor-tile-body .video-phase-card button{font-size:14px!important}
-.monitor-tile-body .video-phase-card .text-2xl{font-size:26px!important}
-.monitor-layout .monitor-tile-body .video-phase-card .text-sm{font-size:16px!important}
-.monitor-layout .monitor-tile-body .video-phase-card h3,.monitor-layout .monitor-tile-body .video-phase-card button{font-size:14px!important}
-.monitor-layout .monitor-tile-body .video-phase-card.video-phase-card :is(p,span,button){font-size:14px!important}
-.monitor-layout .monitor-tile-body .video-phase-card.video-phase-card .text-2xl{font-size:24px!important}
-.monitor-tile-body .video-phase-card>input{height:12px;flex:none}
-.monitor-tile-body .video-phase-details{font-size:14px}
 .monitor-tile-resize{position:absolute;right:0;bottom:0;z-index:4;width:36px;height:36px;font-size:23px;color:#55e4ce;background:linear-gradient(135deg,transparent 45%,#173d3f 45%);touch-action:none}
 .is-arranging .monitor-tile{touch-action:none}.is-arranging .monitor-tile-heading>button:first-child{cursor:grab}
 .monitor-tile.is-moving{z-index:100;opacity:.82;box-shadow:0 0 0 2px #55e4ce,0 12px 30px #000a;pointer-events:auto}
 .monitor-drop-target{position:absolute;z-index:90;box-sizing:border-box;border:2px dashed #55e4ce;border-radius:7px;background:#55e4ce18;pointer-events:none}
 .monitor-expanded{position:fixed;inset:4vh 4vw;margin:0;width:92vw;height:92vh;max-width:none;max-height:none;z-index:20000;display:flex;flex-direction:column;padding:12px;border:1px solid #55e4ce;border-radius:9px;background:#07111a;color:#e6eef5;box-shadow:0 0 0 100vmax #000b}
 .monitor-expanded>header{display:flex;justify-content:space-between;gap:10px;font-size:18px}.monitor-expanded>header button{padding:5px 12px;border:1px solid #294052;border-radius:4px}
-.monitor-tile[data-compact=true] .video-phase-card>div:nth-child(2)>div>p:nth-child(2),.monitor-tile[data-compact=true] .video-phase-legend{display:none}
-@container(max-height:200px){.monitor-tile-body .video-phase-card>div:first-child{display:none}.monitor-tile-body .video-phase-card>input{display:none}.monitor-tile-body .video-phase-details{font-size:14px}.monitor-tile-body .video-phase-card>svg{min-height:30px!important}.monitor-tile-body .video-phase-card .text-2xl{font-size:22px!important}}
-@container(max-height:140px){.monitor-tile-body .video-phase-card>div.grid{display:none}.monitor-tile-body .video-phase-card>svg{min-height:25px!important}.monitor-tile-body .video-phase-details{font-size:14px}}
-@container(max-height:95px){.monitor-tile-body .video-phase-card>svg{display:none}.monitor-tile-body .video-phase-card{justify-content:space-between}}
-@container(max-height:180px){.monitor-tile-body [aria-label="Physiology phase colors"]{display:none}}
-.monitor-tile-body .pressure-video-actions{flex-wrap:wrap;gap:3px}
-.monitor-tile-body .pressure-video-actions select{font-size:14px;max-width:130px}
-.monitor-tile-body .pressure-video-values{gap:4px}.monitor-tile-body .pressure-video-values strong{font-size:clamp(24px,8cqw,50px)}
-.monitor-tile-body .pressure-video-values :is(small,span){font-size:14px}
-.monitor-tile-body .pressure-video-card>header{flex-wrap:wrap;gap:3px}.monitor-tile-body .pressure-video-card>svg{flex:1;min-height:30px}
-@container(max-height:200px){.monitor-tile-body .pressure-video-values>div:not(:first-child),.monitor-tile-body .pressure-video-card>.civet-rhythm,.monitor-tile-body .pressure-video-card>footer{display:none}.monitor-tile-body .pressure-video-values{display:block}.monitor-tile-body .pressure-video-values>div:first-child{display:flex;gap:8px;align-items:baseline}.monitor-tile-body .pressure-video-card>header>b{display:none}.monitor-tile-body .pressure-video-card>.civet-state{font-size:14px;min-height:0}}
-@container(max-height:130px){.monitor-tile-body .pressure-video-card>header{display:none}.monitor-tile-body .pressure-video-card{gap:2px}.monitor-tile-body .pressure-video-values strong{font-size:24px}.monitor-tile-body .pressure-video-card>svg{min-height:24px}}
-@container(max-height:180px){.monitor-tile-body>[aria-label="Howl settings timeline"]>div:first-child,.monitor-tile-body>[aria-label="Howl settings timeline"]>details{display:none}.monitor-tile-body>[aria-label="Howl settings timeline"]>p{margin:0!important;flex:none}}
 .single-window-telemetry{background:#02060b;border:1px solid #16283a;border-radius:8px;padding:3px!important;gap:4px!important;overflow:hidden!important}
 .single-window-telemetry>.video-phase-voice{flex:none}
 .telemetry-monitor{padding:6px;gap:4px;background:#02060b;color:#e6eef5;overflow:hidden}

@@ -1,3 +1,8 @@
+import MonitorPressureFace from './MonitorPressureFace.jsx';
+import {useOverlayCardSetting} from './VideoOverlayPreferences.jsx';
+import {monitorPanelStyle} from '../lib/monitorNativeSurface.js';
+import {pressureBurstAt} from '../lib/pelvicSignal.js';
+import './monitorNativeSurface.css';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { civetLiveSnapshot, updateCivetMonitorZoom } from '../lib/civetLiveMonitor.js';
@@ -34,10 +39,12 @@ function LivePlot({ snapshot, zoom }) {
     {!short && [0, .5, 1].map(f => <text key={f} x={left + f * (right - left)} y={height - 2} textAnchor={f === 0 ? 'start' : f === 1 ? 'end' : 'middle'} fill="#b9cdd4" fontSize="12">{f === 1 ? 'NOW' : `−${zoom.seconds * (1 - f)}s`}</text>)}
   </svg>;
 }
-export default function CivetLiveCard({ live, onSetup, expanded = false, compact = false, preferences, onPreferences }) {
+export default function CivetLiveCard({ live, onSetup, expanded = false, compact = false, preferences, onPreferences, native = false }) {
   const box = useRef(null), zoomRef = useRef({});
   const pulseRef = useRef(null), eventRef = useRef(null), animationRef = useRef(null);
   const [saved, setSaved] = useState(readPreferences), [open, setOpen] = useState(false), [details, setDetails] = useState(false), [small, setSmall] = useState(false);
+  const [nativeView,setNativeView]=useOverlayCardSetting('civet.livePresentation','timeline',true);
+  const [pressureUnit]=useOverlayCardSetting('civet.displayUnit','mmHg',true);
   const prefs = preferences || saved;
   const snapshot = useMemo(() => civetLiveSnapshot(live), [live]);
   const visual = civetLiveColor(snapshot);
@@ -67,6 +74,11 @@ export default function CivetLiveCard({ live, onSetup, expanded = false, compact
   const average = <Reading value={blank ? null : snapshot.average} label="Average · last 30s" />;
   const max = <Reading value={snapshot.sessionMax} label={`Max · ${sessionLabel}`} />;
   const portalRoot = () => box.current?.ownerDocument.fullscreenElement || box.current?.ownerDocument.body || document.body;
+  if(native)return <section ref={box} className="monitor-native-frame live-native-pressure" style={monitorPanelStyle('85,228,206')} aria-label="CIVET live pressure" data-monitor-native="Cards.PelvicCard.LiveAdapter">
+    <header className="live-monitor-native-heading"><b>Pelvic pressure</b><span className="monitor-native-unit">{pressureUnit}</span><button onClick={onSetup}>Setup</button></header>
+    <MonitorPressureFace summary={{current:sample,relative:true,value:current,average:snapshot.average,peak:snapshot.recentMax,maximum:snapshot.sessionMax,duration:snapshot.duration,held:snapshot.held,sustained:snapshot.sustained}} rows={snapshot.history} at={snapshot.end} presentation={nativeView} onPresentation={setNativeView} onInspect={()=>setOpen(true)} burst={pressureBurstAt(snapshot.events,snapshot.end)} events={snapshot.events}/>
+    {open&&createPortal(<div className="civet-live-expanded"><button className="civet-live-close" onClick={()=>setOpen(false)}>Close monitor</button><CivetLiveCard live={live} onSetup={onSetup} expanded preferences={prefs} onPreferences={next=>change(next)}/></div>,portalRoot())}
+  </section>;
   return <section ref={box} data-pressure-idle={!sample} data-pressure-mode={visual.mode} style={{ '--pressure-accent': !sample?'#9abac5':visual.accent, backgroundColor: !sample?'#10212a':visual.background }} className={`civet-live-card civet-monitor civet-monitor-${prefs.layout} ${compact ? 'civet-monitor-compact' : ''} ${small ? 'civet-monitor-small' : ''} ${blank ? 'civet-live-unready' : ''}`} aria-label="CIVET live pressure">
     <span ref={pulseRef} className="civet-pressure-pulse" aria-hidden="true" />
     <header><b>Pelvic pressure</b><div className="civet-monitor-controls"><select aria-label="Pressure card view" value={prefs.layout} onChange={e => change({ layout: e.target.value })}>{Object.entries(layouts).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select><button aria-pressed={prefs.auto} onClick={() => change({ auto: !prefs.auto })}>Auto zoom: {prefs.auto ? 'on' : 'off'}</button></div></header>

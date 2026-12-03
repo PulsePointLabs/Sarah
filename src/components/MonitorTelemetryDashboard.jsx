@@ -2,11 +2,14 @@ import {Children,isValidElement,useEffect,useLayoutEffect,useRef,useState} from 
 import {createPortal} from 'react-dom';
 import {tileTelemetry,reorderTile} from '../lib/telemetryTiles.js';
 import TelemetryPickerMenu from './TelemetryPickerMenu.jsx';
-import {VideoOverlayPreferenceScope} from './VideoOverlayPreferences.jsx';
+import {useOverlayCardSetting,VideoOverlayPreferenceScope} from './VideoOverlayPreferences.jsx';
 import './monitorTelemetryDashboard.css';
+import './monitorNativeSurface.css';
+import {monitorCardIdentity,monitorPanelStyle} from '../lib/monitorNativeSurface.js';
+import {monitorCardScale} from '../lib/monitorNativeLayout.js';
 
 const STORAGE='sarah.videoSync.dashboard.v1';
-const accent=id=>id==='cardiac'?'#34e37e':id==='autonomic'?'#ffd43b':id==='civet'?'#55e4ce':id==='howl'?'#b794ff':'#8ca3b8';
+
 function read(){try{return JSON.parse(localStorage.getItem(STORAGE))||{};}catch{return {};}}
 function MonitorTile({item,editing,onCommit,onPreview,onHide,children}){
   const node=useRef(null),dialog=useRef(null),gesture=useRef(null),pointers=useRef(new Map()),frame=useRef(0),wheelTimer=useRef(null),latest=useRef(null);
@@ -40,12 +43,14 @@ function MonitorTile({item,editing,onCommit,onPreview,onHide,children}){
     };
     el.addEventListener('wheel',handler,{passive:false});return()=>{el.removeEventListener('wheel',handler);clearTimeout(wheelTimer.current);cancelAnimationFrame(frame.current);};
   },[editing]);
+  const [pressureUnit]=useOverlayCardSetting('civet.displayUnit','mmHg',true);
+  const identity=monitorCardIdentity(item.id),scale=monitorCardScale(item.width,item.height,...identity.design);
   const box={left:item.x+3,top:item.y+3,width:Math.max(1,item.width-6),height:Math.max(1,item.height-6),...draft};
-  return <section ref={node} className={`monitor-tile ${draft?'is-moving':''}`} data-video-section={item.id} data-monitor-section={item.id} data-compact={item.height<260||item.width<360} style={{...box,'--monitor-accent':accent(item.id),'--monitor-value':`${Math.max(28,Math.min(140,item.height*.48,item.width*(item.id.includes('Blood Pressure')?.17:.29)))}px`}}
+  return <section ref={node} className={`monitor-tile monitor-native-frame ${draft?'is-moving':''}`} data-video-section={item.id} data-monitor-section={item.id} data-compact={item.height<260||item.width<360} style={{...box,...monitorPanelStyle(identity.rgb),'--native-card-scale':scale,'--native-header-font':`${Math.max(11,14*scale)}px`,'--monitor-accent':`rgb(${identity.rgb})`,'--monitor-value':`${Math.max(28,Math.min(140,item.height*.48,item.width*(item.id.includes('Blood Pressure')?.17:.29)))}px`}}
     onPointerDown={event=>{if(!editing||event.pointerType!=='touch'||event.target.closest('button,input,select,textarea'))return;pointers.current.set(event.pointerId,{x:event.clientX,y:event.clientY});if(pointers.current.size===2)begin(event);}}
     onPointerMove={event=>{const g=gesture.current;if(!g)return;if(pointers.current.has(event.pointerId))pointers.current.set(event.pointerId,{x:event.clientX,y:event.clientY});const points=[...pointers.current.values()],x=g.dual?points.reduce((s,p)=>s+p.x,0)/points.length:event.clientX,y=g.dual?points.reduce((s,p)=>s+p.y,0)/points.length:event.clientY;preview(x-g.x,y-g.y);}}
     onPointerUp={()=>finish(false)} onPointerCancel={()=>finish(true)}>
-    <header className="monitor-tile-heading"><button aria-label={`Move ${item.label}`} disabled={!editing} onPointerDown={event=>begin(event)} onKeyDown={event=>{if(!editing||!event.key.startsWith('Arrow'))return;event.preventDefault();event.stopPropagation();onCommit(item.id,{step:['ArrowLeft','ArrowUp'].includes(event.key)?-1:1});}}>⠿ {item.label}</button><button aria-label={`Expand ${item.label}`} onClick={()=>setExpanded(true)}>⤢</button>{editing&&<button aria-label={`Hide ${item.label}`} onClick={onHide}>×</button>}</header>
+    <header className="monitor-tile-heading"><button aria-label={`Move ${item.label}`} disabled={!editing} onPointerDown={event=>begin(event)} onKeyDown={event=>{if(!editing||!event.key.startsWith('Arrow'))return;event.preventDefault();event.stopPropagation();onCommit(item.id,{step:['ArrowLeft','ArrowUp'].includes(event.key)?-1:1});}}>{identity.label}<span className="monitor-native-unit">{item.id==='civet'?pressureUnit:identity.unit}</span></button><div data-native-toolbar-slot/><button aria-label={`Expand ${item.label}`} onClick={()=>setExpanded(true)}>⤢</button>{editing&&<button aria-label={`Hide ${item.label}`} onClick={onHide}>×</button>}</header>
     <VideoOverlayPreferenceScope.Provider value={`dashboard-${item.id}`}><div className="monitor-tile-body">{children}</div>
     {expanded&&createPortal(<dialog ref={dialog} className="monitor-expanded" aria-label={`${item.label} expanded`} onCancel={()=>setExpanded(false)}><header><b>{item.label}</b><button autoFocus onClick={()=>setExpanded(false)}>Close expanded card</button></header><div className="monitor-tile-body">{children}</div></dialog>,node.current.ownerDocument.fullscreenElement||node.current.ownerDocument.body)}</VideoOverlayPreferenceScope.Provider>
     {editing&&<button className="monitor-tile-resize" aria-label={`Resize ${item.label}`} onPointerDown={event=>begin(event,true)} onKeyDown={event=>{if(!event.key.startsWith('Arrow'))return;event.preventDefault();event.stopPropagation();onCommit(item.id,{weights:{[event.key.includes('Left')||event.key.includes('Right')?'widthWeight':'heightWeight']:(item[event.key.includes('Left')||event.key.includes('Right')?'widthWeight':'heightWeight']||1)*(['ArrowLeft','ArrowUp'].includes(event.key)?.9:1.1)}});}}>◢</button>}

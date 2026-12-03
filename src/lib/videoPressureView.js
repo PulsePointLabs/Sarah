@@ -17,6 +17,7 @@ export function videoPressureSummary(rows, events, at, seconds = 30) {
   const range = known.reduce((range, row) => [Math.min(range[0], value(row)), Math.max(range[1], value(row))], [0, .1]);
   return { current, relative, snapshot, held, sustained, duration: held || sustained ? current.duration_s : current ? snapshot.latest?.duration_s ?? null : null,
     value: current ? value(current) : null,
+    maximum: known.length?known.reduce((max,row)=>Math.max(max,value(row)),-Infinity):null,
     average: rolling.length ? rolling.reduce((sum, row) => sum + value(row), 0) / rolling.length : null,
     peak: rolling.length ? rolling.reduce((max, row) => Math.max(max, value(row)), -Infinity) : null,
     range: [Math.floor(range[0]), Math.max(1, Math.ceil(range[1]))] };

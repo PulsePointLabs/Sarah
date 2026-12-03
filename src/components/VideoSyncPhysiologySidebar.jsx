@@ -3,6 +3,8 @@ import {createPortal} from 'react-dom';
 import {civetAt} from '../lib/civet.js';
 import {howlAt,howlTimeline} from '../lib/howlTimeline.js';
 import MonitorMetricCard,{MonitorMetricData} from './MonitorMetricCard.jsx';
+import MonitorHrvTrendCard from './MonitorHrvTrendCard.jsx';
+import MonitorHrvCard from './MonitorHrvCard.jsx';
 import MonitorTrendChart from './MonitorTrendChart.jsx';
 import DocumentChartContainer,{DocumentChartTooltip} from './DocumentChartContainer.jsx';
 import CivetCard from "./CivetCard.jsx";
@@ -91,7 +93,7 @@ function nearestEvidenceRow(rows, seconds) {
 
 function MetricCard({ icon: Icon, label, value, unit, detail, tone, compact = false, change }) {
   const scope=useContext(VideoOverlayPreferenceScope);
-  if(scope&&!String(scope).startsWith('dashboard-'))return <MonitorMetricCard icon={Icon} label={label} value={value} unit={unit} detail={detail} change={change}/>;
+  if(scope)return <MonitorMetricCard icon={Icon} label={label} value={value} unit={unit} detail={detail} change={change}/>;
   return (
     <div title={`${label}: ${value} ${unit || ''} · ${detail}${change ? ` · ${change.text || change.delta} ${unit || ''} / ${change.label || '10s'}` : ''}`} style={change?.delta ? { backgroundColor: change.delta > 0 ? "rgba(251,146,60,0.09)" : "rgba(56,189,248,0.09)", transition: "background-color 300ms" } : undefined} className={`telemetry-metric-card rounded-xl border border-border bg-background/70 shadow-sm ${compact ? "p-1.5" : "p-3"}`}>
       <div className="flex items-center gap-1.5 text-[9px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
@@ -115,6 +117,7 @@ function TrendChart({ readable = false, rows, lines, playheadS, xDomain, onSeek,
   const overlay=useContext(VideoOverlayPreferenceScope);
   if(overlay)lines=lines.map(line=>({...line,band:['hr','rmssd','sdnn'].includes(line.key)?value=>monitorMetricColor(line.key,value):undefined,color:({hr:'#34e37e',rmssd:'#ffd43b',sdnn:'#38c8ff'})[line.key]||line.color}));
   const safePlayheadS = numberOrNull(playheadS);
+  if(overlay&&rightAxis)return <div className="monitor-native-sensor-trends">{lines.map(line=><div key={line.key}><label style={{color:line.color}}>{line.label} · {line.key==='respiration'?'/min':'mg'}</label><MonitorTrendChart rows={rows} lines={[line]} xDomain={xDomain} playheadS={playheadS} onSeek={onSeek} minSpan={line.key==='respiration'?4:10}/></div>)}</div>;
   if(overlay&&!rightAxis)return <div className={`${compact?"min-h-0 flex-1":"h-40"} w-full`}><MonitorTrendChart rows={rows} lines={lines.filter(line=>rows.some(row=>Number.isFinite(row[line.key])))} xDomain={xDomain} playheadS={playheadS} onSeek={onSeek} phaseBands={phaseBands} subjectiveEpisodes={subjectiveEpisodes} onEpisodeEdit={onEpisodeEdit} onEpisodeEditStart={onEpisodeEditStart} onEpisodePreview={onEpisodePreview}/></div>;
 
   return (
@@ -244,6 +247,7 @@ export default function VideoSyncPhysiologySidebar({
       baseline: positiveOrNull(row.baseline_hr)??positiveOrNull(evidenceByTime.get(Number(row.time_offset_s))?.baseline),
       rmssd: positiveOrNull(row.hrv_rmssd_ms),
       sdnn: positiveOrNull(row.hrv_sdnn_ms),
+      pnn50: numberOrNull(row.hrv_pnn50),
       respiration: positiveOrNull(row.respiration_bpm),
       motion: numberOrNull(row.motion_dynamic_rms_mg) ?? numberOrNull(row.motion_peak_dynamic_mg),
     }))
@@ -309,13 +313,13 @@ export default function VideoSyncPhysiologySidebar({
     'metric-blood-pressure':bpSystolic!=null&&bpDiastolic!=null,'metric-spo2':spo2!=null,
     'metric-respiration':recent?.respiration!=null,'metric-chest-motion':recent?.motion!=null,
     cardiac:visibleRows.some(row=>row.t<=playheadS&&row.hr!=null),autonomic:visibleRows.some(row=>row.t<=playheadS&&(row.rmssd!=null||row.sdnn!=null)),
-    phase:recent?.hr!=null,metrics:Boolean(recent&&(recent.hr!=null||recent.rmssd!=null||recent.sdnn!=null||recent.respiration!=null||recent.motion!=null))||currentBp!=null||currentSpo2!=null,
+    hrv:recent?.rmssd!=null||recent?.sdnn!=null,phase:recent?.hr!=null,metrics:Boolean(recent&&(recent.hr!=null||recent.rmssd!=null||recent.sdnn!=null||recent.respiration!=null||recent.motion!=null))||currentBp!=null||currentSpo2!=null,
     civet:Boolean(civetAt(civet?.rows||[],playheadS)),howl:Boolean(howlAt(howlPoints,playheadS))||howlPoints.some(p=>p.t<=playheadS&&p.connection_state==='command'),
     respiration:recent?.respiration!=null||recent?.motion!=null,
   };
   const dataNotice=(civet?.error||howl?.error)?<div className="review-data-retry">{[[civet,'Pressure'],[howl,'Howl']].filter(([state])=>state?.error).map(([state,label])=><button key={label} type="button" onClick={state.retry}>{label} data unavailable · Retry</button>)}</div>:null;
   return (
-    <MonitorMetricData.Provider value={{rows:normalizedRows,playheadS,currentBp,bloodPressureReadings,pulseOxReadings}}>{dataNotice&&(overlays?.pickerTarget?createPortal(dataNotice,overlays.pickerTarget):!overlays?dataNotice:null)}<VideoTelemetryOverlays controller={overlays} resizable={resizable} dashboard={dashboard} availability={availability} overlayEntries={[
+    <MonitorMetricData.Provider value={{rows:normalizedRows,playheadS,currentBp,bloodPressureReadings,pulseOxReadings}}>{dataNotice&&(overlays?.pickerTarget?createPortal(dataNotice,overlays.pickerTarget):!overlays?dataNotice:null)}<VideoTelemetryOverlays controller={overlays} resizable={resizable} dashboard={dashboard} availability={availability} overlayEntries={[{id:'hrv',label:'HRV',child:<MonitorHrvCard/>},
       {id:'civet',label:'Pelvic response',child:civet?.rows?.length>0?<CivetCard rows={civet.rows} analysis={civet.analysis} sessionId={civet.sessionId} markers={[{t:phaseSession?.climax_offset_s,label:"Manual climax"}]} playheadS={playheadS} onSeek={onSeek} onPlay={onPlay} compact windowSeconds={zoomWindow}/>:<SavedSensorState label="Pressure" state={civet}/>},
       {id:'howl',label:'Howl timeline',child:howl?.rows?.length>0?<HowlTimelineCard rows={howl.rows} error={howl.error} onRetry={howl.retry} compact playheadS={playheadS} xDomain={safeDomain} onSeek={onSeek}/>:<SavedSensorState label="Howl" state={howl}/>},
     ]}>
@@ -459,30 +463,7 @@ export default function VideoSyncPhysiologySidebar({
         <ReviewHrTrendCard rows={normalizedRows} hr={hr} playheadS={playheadS} xDomain={safeDomain} onSeek={onSeek} phaseBands={phaseBands} showPhaseBands={showPhaseBands} onTogglePhaseBands={phaseSession?()=>setShowPhaseBands(!showPhaseBands):undefined} physiologicalLoad={physiologicalLoad} subjectiveEpisodes={displayedEpisodes} onEpisodeEdit={onEpisodeEdit} onEpisodeEditStart={onEpisodeEditStart} onEpisodePreview={setEpisodePreview}/>
       </div>
 
-      {hasAutonomic && (
-        <div data-sidebar-section={["autonomic", "Autonomic trend"]} className={`rounded-xl border border-border bg-background/60 ${compact ? "flex min-h-0 flex-1 flex-col p-1.5" : "p-2.5"}`}>
-          <div className="mb-1.5 flex items-center justify-between gap-2">
-            <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">Autonomic Trend</p>
-            <div className="flex gap-2 text-[8px]">
-              <span className="text-teal-500">RMSSD{overlays?` ${rmssd?.toFixed(1)??"—"}`:""}</span>
-              <span className="text-violet-500">SDNN{overlays?` ${sdnn?.toFixed(1)??"—"}`:""}</span>
-            </div>
-          </div>
-          <TrendChart readable={resizable}
-            subjectiveEpisodes={displayedEpisodes}
-            onEpisodeEdit={onEpisodeEdit} onEpisodeEditStart={onEpisodeEditStart} onEpisodePreview={setEpisodePreview}
-            rows={visibleRows}
-            lines={[
-              { key: "rmssd", label: "RMSSD", color: "#14b8a6", decimals: 1 },
-              { key: "sdnn", label: "SDNN", color: "#8b5cf6", decimals: 1 },
-            ]}
-            playheadS={playheadS}
-            xDomain={safeDomain}
-            onSeek={onSeek}
-            compact={compact}
-          />
-        </div>
-      )}
+      {hasAutonomic && <div data-sidebar-section={["autonomic", "HRV trend"]} className="flex min-h-0 flex-1 flex-col"><MonitorHrvTrendCard rows={normalizedRows} at={playheadS} onSeek={onSeek} subjectiveEpisodes={displayedEpisodes} onEpisodeEdit={onEpisodeEdit} onEpisodeEditStart={onEpisodeEditStart} onEpisodePreview={setEpisodePreview}/></div>}
 
       {optionalChannels.civet !== false && (civet?.loading || civet?.error) && <section data-sidebar-section={["civet-status", "CIVET status"]} className="rounded-xl border border-border bg-background/60 p-3" role={civet.error ? 'alert' : 'status'}>
         <b>CIVET · Pelvic response</b>
