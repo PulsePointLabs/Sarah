@@ -28,7 +28,7 @@ catch { playwright = require(path.join(os.homedir(), '.cache/codex-runtimes/code
     const opened = context.waitForEvent('page');
     await page.getByRole('button', {name:'Dual monitors',exact:true}).click();
     const monitor = await opened; monitor.on('pageerror', e => errors.push(e.message));
-    await monitor.getByRole('button', {name:'Annotate (M)'}).waitFor();
+    await monitor.getByRole('button', {name:'Dictate (M)'}).waitFor();
     const videoElement = page.locator('video:visible').first();
     const unzoomedBox = await videoElement.boundingBox();
     await page.keyboard.press('+');

@@ -1,3 +1,4 @@
+import {resolveAnthropicModel} from '../services/anthropicModel.js';
 import express from 'express';
 import Anthropic from '@anthropic-ai/sdk';
 import { isAIForensicsEnabled, saveAIForensicFinal } from '../services/aiForensics.js';
@@ -6,10 +7,7 @@ import { completePlainTextResponse } from '../services/completePlainTextResponse
 
 export const aiRouter = express.Router();
 
-const MODEL_MAP = {
-  claude_sonnet_4_6: process.env.ANTHROPIC_MODEL || 'claude-sonnet-4-6',
-  claude_sonnet_4_5: 'claude-sonnet-4-5-20250929',
-};
+
 
 function anthropicTimeoutMs() {
   const configured = Number(process.env.ANTHROPIC_TIMEOUT_MS || 600000);
@@ -98,7 +96,7 @@ aiRouter.post('/invoke', async (req, res) => {
     if (!prompt) return res.status(400).json({ error: 'Missing prompt' });
 
     const wantsJson = !!response_json_schema;
-    const modelName = MODEL_MAP[model] || process.env.ANTHROPIC_MODEL || model || 'claude-sonnet-4-6';
+    const modelName = resolveAnthropicModel(model);
     const jsonInstruction = wantsJson
       ? `\n\nReturn ONLY valid JSON matching this JSON schema. Do not wrap in markdown.\n${JSON.stringify(response_json_schema, null, 2)}`
       : '';

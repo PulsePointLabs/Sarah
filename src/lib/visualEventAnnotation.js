@@ -1,8 +1,9 @@
+import {visualArea,isVisualRegion,visualShapeBounds} from './visualAnatomy.js';
 export const VISUAL_ANNOTATION_VERSION = 1;
 const finite = value => typeof value === 'number' && Number.isFinite(value);
 const clamp = value => Math.max(0, Math.min(1, value));
 export const visualClock = t => `${Math.floor(t/60)}:${String(Math.floor(t%60)).padStart(2,'0')}`;
-export const visualAnnotationSignature=annotation=>JSON.stringify({camera:annotation.camera,frame_time:annotation.frame.session_time_s,frame_capture:annotation.frame.capture_id||null,review_context:annotation.review_context||null,shapes:annotation.shapes.map(({id,type,label,aspect,color,points})=>({id,type,label,aspect,color,points})),calibration:annotation.calibration||null,reference_id:annotation.reference?.event_id||'',reference_revision:annotation.reference?.updated_at||''});
+export const visualAnnotationSignature=annotation=>JSON.stringify({camera:annotation.camera,frame_time:annotation.frame.session_time_s,frame_capture:annotation.frame.capture_id||null,review_context:annotation.review_context||null,shapes:annotation.shapes.map(({id,type,label,aspect,color,points,area_key,role})=>({id,type,label,aspect,color,points,area_key,role})),calibration:annotation.calibration||null,camera_context:annotation.camera_context||null,reference_id:annotation.reference?.event_id||'',reference_revision:annotation.reference?.updated_at||''});
 
 // Map pointer input to the actual contained image, not its letterboxed SVG element.
 export function imagePoint(rect, width, height, clientX, clientY) {
@@ -35,7 +36,7 @@ export function rgbToLab(rgb){
  const x=transform((r*.4124564+g*.3575761+b*.1804375)/.95047),y=transform(r*.2126729+g*.7151522+b*.072175),z=transform((r*.0193339+g*.119192+b*.9503041)/1.08883);
  return {l:116*y-16,a:500*(x-y),b:200*(y-z)};
 }
-export function sampleColor(imageData,points) {
+export function sampleColor(imageData,points,mask) {
   const {width,height,data}=imageData;
   if(points.length<2)return null;
   const left=Math.max(0,Math.floor(Math.min(points[0].x,points[1].x)*width));
@@ -45,7 +46,7 @@ export function sampleColor(imageData,points) {
   if(right<=left||bottom<=top)return null;
   const step=Math.max(1,Math.ceil(Math.sqrt((right-left)*(bottom-top)/50000)));
   let n=0,r=0,g=0,b=0;
-  for(let y=top;y<bottom;y+=step)for(let x=left;x<right;x+=step){const i=(y*width+x)*4;if(data[i+3]<128)continue;r+=data[i];g+=data[i+1];b+=data[i+2];n++;}
+  for(let y=top;y<bottom;y+=step)for(let x=left;x<right;x+=step){if(typeof mask==='function'&&!mask((x+.5)/width,(y+.5)/height))continue;if(mask==='ellipse'){const cx=(left+right)/2,cy=(top+bottom)/2;if(((x+.5-cx)/((right-left)/2))**2+((y+.5-cy)/((bottom-top)/2))**2>1)continue;}const i=(y*width+x)*4;if(data[i+3]<128)continue;r+=data[i];g+=data[i+1];b+=data[i+2];n++;}
   if(!n)return null;
   const rgb=[r/n,g/n,b/n],hsv=rgbToHsv(rgb);
   return {rgb:rgb.map(v=>Math.round(v)),lab:rgbToLab(rgb),...hsv,hue_deg:hsv.saturation>=.08?hsv.hue_deg:null,sample_count:n};
@@ -70,6 +71,9 @@ export function measureVisualShapes(annotation,imageData) {
       if(unitsPerPixel&&shape.type==='distance'){metrics.distance=metrics.distance_px*unitsPerPixel;metrics.unit=calibration.unit;}
     }
     if(['ellipse','rectangle'].includes(shape.type)&&shape.points.length===2){metrics.width_px=Math.abs(shape.points[1].x-shape.points[0].x)*width;metrics.height_px=Math.abs(shape.points[1].y-shape.points[0].y)*height;metrics.area_px2=metrics.width_px*metrics.height_px*(shape.type==='ellipse'?Math.PI/4:1);}
+    if(unitsPerPixel&&Number.isFinite(metrics.width_px)){metrics.width=metrics.width_px*unitsPerPixel;metrics.height=metrics.height_px*unitsPerPixel;metrics.unit=calibration.unit;}
+    if(isVisualRegion(shape)&&imageData&&['ellipse','rectangle'].includes(shape.type))metrics.color=sampleColor(imageData,shape.points,shape.type);
+    if(isVisualRegion(shape)&&shape.type==='highlight'&&shape.points.length>=3&&imageData){const b=visualShapeBounds(shape);metrics.color=sampleColor(imageData,[{x:b.left,y:b.top},{x:b.right,y:b.bottom}],(x,y)=>{let inside=false;const ps=shape.points;for(let i=0,j=ps.length-1;i<ps.length;j=i++){const a=ps[i],c=ps[j];if((a.y>y)!==(c.y>y)&&x<(c.x-a.x)*(y-a.y)/(c.y-a.y)+a.x)inside=!inside;}return inside;});}
     if(shape.type==='angle')metrics.angle_deg=pointAngle(shape.points,width,height);
     if(shape.type==='color'&&imageData)metrics.color=sampleColor(imageData,shape.points);
     return {...shape,metrics};
@@ -81,8 +85,8 @@ export function compareVisualAnnotations(current,reference) {
   const sameResolution=(current.frame.source_width||current.frame.width)===(reference.frame.source_width||reference.frame.width)
     &&(current.frame.source_height||current.frame.height)===(reference.frame.source_height||reference.frame.height);
   return current.shapes.flatMap(shape=>{
-    const matches=reference.shapes.filter(s=>s.type===shape.type&&s.label.trim().toLowerCase()===shape.label.trim().toLowerCase());
-    if(matches.length!==1||current.shapes.filter(s=>s.type===shape.type&&s.label.trim().toLowerCase()===shape.label.trim().toLowerCase()).length!==1)return [];
+    const matches=reference.shapes.filter(s=>isVisualRegion(shape)&&isVisualRegion(s)?visualArea(s).key===visualArea(shape).key:s.type===shape.type&&s.label.trim().toLowerCase()===shape.label.trim().toLowerCase());
+    if(matches.length!==1||current.shapes.filter(s=>isVisualRegion(shape)&&isVisualRegion(s)?visualArea(s).key===visualArea(shape).key:s.type===shape.type&&s.label.trim().toLowerCase()===shape.label.trim().toLowerCase()).length!==1)return [];
     const previous=matches[0],m=shape.metrics||{},p=previous.metrics||{},delta={};
     if(sameResolution&&finite(m.distance_px)&&finite(p.distance_px)&&p.distance_px>0){delta.distance_px=m.distance_px-p.distance_px;delta.distance_percent=(m.distance_px/p.distance_px-1)*100;}
     if(m.unit&&m.unit===p.unit&&finite(m.distance)&&finite(p.distance))delta.distance=m.distance-p.distance;
@@ -119,24 +123,32 @@ export function visualMetricLines(annotation) {
   });
 }
 
+// Synchronous snapshot of the frame actually on screen when annotation opens.
+// No seek and no timestamp rounding: pixels are frozen before any dialog work.
+export function capturePresentedVisualFrame(video,camera,mediaTime=video?.currentTime){
+ if(!video||video.seeking||video.readyState<2||!video.videoWidth)throw Error('The displayed frame is not ready. Wait for buffering to finish.');
+ const ratio=Math.min(1,1280/video.videoWidth,1280/video.videoHeight),canvas=document.createElement('canvas');
+ canvas.width=Math.round(video.videoWidth*ratio);canvas.height=Math.round(video.videoHeight*ratio);canvas.getContext('2d').drawImage(video,0,0,canvas.width,canvas.height);
+ return {capture_id:globalThis.crypto?.randomUUID?.()||String(Date.now()),requested_session_time_s:mediaTime+(Number(camera.timelineOffsetSeconds)||0),frame_evidence_version:2,capture_method:'presented-frame',width:canvas.width,height:canvas.height,source_width:video.videoWidth,source_height:video.videoHeight,video_time_s:mediaTime,session_time_s:mediaTime+(Number(camera.timelineOffsetSeconds)||0),data_url:canvas.toDataURL('image/jpeg',.9)};
+}
+
 export async function captureVisualFrame(video,camera,sessionTimeS,allowSamplingDecoder=true) {
   if(!video||(!video.seeking&&video.readyState<2)||!video.videoWidth)throw Error('Load this camera video before marking a frame.');
   const target=sessionTimeS-(Number(camera.timelineOffsetSeconds)||0);
   if(target<0||Number.isFinite(video.duration)&&target>video.duration)throw Error('This event time is outside the selected camera video.');
   video.pause();
-  if(video.seeking||Math.abs(video.currentTime-target)>.025)await new Promise((resolve,reject)=>{
+  const seekingFrame=video.seeking||Math.abs(video.currentTime-target)>.025;
+  if(seekingFrame)await new Promise((resolve,reject)=>{
     const finish=error=>{clearTimeout(timer);video.removeEventListener('seeked',onSeek);error?reject(error):resolve();};
     const onSeek=()=>finish();const timer=setTimeout(()=>finish(Error('The camera did not finish seeking. Try again.')),8000);
     video.addEventListener('seeked',onSeek,{once:true});if(Math.abs(video.currentTime-target)>.025||!video.seeking)video.currentTime=target;
   });
+  if(seekingFrame)await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
   if(video.readyState<2)throw Error('The requested camera frame is not decoded yet. Try again after buffering finishes.');
   if(Math.abs(video.currentTime-target)>.15)throw Error('This video could not seek to the event frame. Load a local copy or a seekable camera stream before marking it.');
-  const ratio=Math.min(1,1280/video.videoWidth,1280/video.videoHeight),canvas=document.createElement('canvas');
-  canvas.width=Math.round(video.videoWidth*ratio);canvas.height=Math.round(video.videoHeight*ratio);
-  const context=canvas.getContext('2d');context.drawImage(video,0,0,canvas.width,canvas.height);
-  // All subsequent measurements sample this saved frame, so reopening is reproducible.
   try{
-    return {capture_id:globalThis.crypto?.randomUUID?.()||String(Date.now()),requested_session_time_s:sessionTimeS,frame_evidence_version:2,width:canvas.width,height:canvas.height,source_width:video.videoWidth,source_height:video.videoHeight,video_time_s:video.currentTime,session_time_s:video.currentTime+(Number(camera.timelineOffsetSeconds)||0),data_url:canvas.toDataURL('image/jpeg',.84)};
+    const frame=capturePresentedVisualFrame(video,camera);
+    return {...frame,requested_session_time_s:sessionTimeS,capture_method:'seek-decoded-frame'};
   }catch(error){
     if(error.name!=='SecurityError'||!allowSamplingDecoder)throw error;
     // The APK's origin differs from its desktop media API. Keep the playback
@@ -154,7 +166,7 @@ export async function captureVisualFrame(video,camera,sessionTimeS,allowSampling
   }
 }
 
-export function drawVisualShapes(context,annotation,{labels=true,selectedId=null}={}) {
+export function drawVisualShapes(context,annotation,{labels=true,selectedId=null,editBounds=false}={}) {
   const {width,height}=annotation.frame,weight=Math.max(2,width/450);
   context.lineWidth=weight;context.lineJoin='round';context.lineCap='round';
   for(const [index,shape]of annotation.shapes.entries()){
@@ -164,9 +176,9 @@ export function drawVisualShapes(context,annotation,{labels=true,selectedId=null
       const [a,b]=points,l=Math.min(a.x,b.x),t=Math.min(a.y,b.y),w=Math.abs(b.x-a.x),h=Math.abs(b.y-a.y);
       if(shape.type==='ellipse')context.ellipse(l+w/2,t+h/2,w/2,h/2,0,0,Math.PI*2);else context.rect(l,t,w,h);
     }else{context.moveTo(points[0].x,points[0].y);points.slice(1).forEach(p=>context.lineTo(p.x,p.y));}
-    if(shape.type==='highlight'){context.lineWidth=weight*6;context.globalAlpha=.4;}context.stroke();context.lineWidth=weight;context.globalAlpha=1;
+    if(shape.type==='highlight'){if(isVisualRegion(shape)){context.closePath();context.globalAlpha=.12;context.fill();context.globalAlpha=1;}else{context.lineWidth=weight*6;context.globalAlpha=.4;}}context.stroke();context.lineWidth=weight;context.globalAlpha=1;
     if(['distance','angle','scale'].includes(shape.type))for(const p of points){context.beginPath();context.arc(p.x,p.y,weight*2,0,Math.PI*2);context.fill();}
-    if(shape.id===selectedId){const xs=points.map(p=>p.x),ys=points.map(p=>p.y);context.save();context.setLineDash([6,4]);context.strokeStyle='#fff';context.lineWidth=2;context.strokeRect(Math.min(...xs)-6,Math.min(...ys)-6,Math.max(...xs)-Math.min(...xs)+12,Math.max(...ys)-Math.min(...ys)+12);context.restore();}
+    if(shape.id===selectedId||editBounds){const xs=points.map(p=>p.x),ys=points.map(p=>p.y);context.save();context.setLineDash([6,4]);context.strokeStyle='#fff';context.lineWidth=2;context.strokeRect(Math.min(...xs)-6,Math.min(...ys)-6,Math.max(...xs)-Math.min(...xs)+12,Math.max(...ys)-Math.min(...ys)+12);if(editBounds){const b=visualShapeBounds(shape),x=b.right*width,y=b.bottom*height;context.setLineDash([]);context.fillStyle='#ffffff';context.fillRect(x-5,y-5,10,10);context.strokeStyle=shape.color;context.strokeRect(x-5,y-5,10,10);}context.restore();}
     if(labels){context.font=`bold ${Math.max(16,width/65)}px sans-serif`;const text=`${index+1}. ${shape.label}`,x=Math.min(width-context.measureText(text).width-6,Math.max(4,points[0].x)),y=Math.max(23,points[0].y-8);context.fillStyle='#000c';context.fillRect(x-3,y-19,context.measureText(text).width+6,24);context.fillStyle=shape.color||'#22d3ee';context.fillText(text,x,y);}
   }
 }
@@ -180,6 +192,8 @@ export async function loadVisualImage(frame) {
 export async function finalizeVisualAnnotation(annotation,reference,nextReference) {
   const canvas=await loadVisualImage(annotation.frame),context=canvas.getContext('2d');
   const result={...annotation,version:VISUAL_ANNOTATION_VERSION,measurement_space:'source image pixels; optional explicit in-plane scale',color_method:'mean sRGB region converted to HSV',updated_at:new Date().toISOString(),shapes:measureVisualShapes(annotation,context.getImageData(0,0,canvas.width,canvas.height))};
+  const measuredNeighbor=async item=>{if(!item)return null;const image=await loadVisualImage(item.frame),data=image.getContext('2d').getImageData(0,0,image.width,image.height);return {...item,shapes:measureVisualShapes(item,data)};};
+  reference=await measuredNeighbor(reference);nextReference=await measuredNeighbor(nextReference);
   result.comparisons=compareVisualAnnotations(result,reference);
   result.neighbor_comparisons=[...(reference?[{direction:reference.frame.session_time_s>annotation.frame.session_time_s?'next':'previous',event_id:reference.event_id,time_s:reference.frame.session_time_s,comparisons:result.comparisons}]:[]),...(nextReference&&nextReference.event_id!==reference?.event_id?[{direction:'next',event_id:nextReference.event_id,time_s:nextReference.frame.session_time_s,comparisons:compareVisualAnnotations(result,nextReference)}]:[])];
   result.reference=reference?{event_id:reference.event_id,updated_at:reference.updated_at,camera:reference.camera,session_time_s:reference.frame.session_time_s}:null;
@@ -192,7 +206,7 @@ export function visualAnnotationAIContext(annotation) {
   if(annotation?.version!==1||!annotation.frame||!Array.isArray(annotation.shapes))return {prompt:'',images:[]};
   const images=[];
   if(/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(annotation.marked_frame_data_url||'')&&annotation.marked_frame_data_url.length<1500000)images.push({filename:'user-marked-event-frame.jpg',media_type:'image/jpeg',data:annotation.marked_frame_data_url.split(',')[1]});
-  const metadata={camera:annotation.camera?.label,frame_session_time_s:annotation.frame.session_time_s,frame_time:visualClock(annotation.frame.session_time_s),review_context:annotation.review_context||null,source_width:annotation.frame.source_width,source_height:annotation.frame.source_height,shapes:annotation.shapes.map(s=>({id:s.id,type:s.type,aspect:s.aspect,label:String(s.label||'').slice(0,120),points:s.points?.slice(0,250),metrics:s.metrics})),calibration:annotation.calibration,reference:annotation.reference,comparisons:annotation.comparisons,neighbor_comparisons:annotation.neighbor_comparisons};
+  const metadata={camera:annotation.camera?.label,frame_session_time_s:annotation.frame.session_time_s,frame_time:visualClock(annotation.frame.session_time_s),review_context:annotation.review_context||null,source_width:annotation.frame.source_width,source_height:annotation.frame.source_height,shapes:annotation.shapes.map(s=>({id:s.id,type:s.type,area_key:s.area_key,role:s.role,aspect:s.aspect,label:String(s.label||'').slice(0,120),points:s.points?.slice(0,250),metrics:s.metrics})),calibration:annotation.calibration,camera_context:annotation.camera_context,reference:annotation.reference,comparisons:annotation.comparisons,neighbor_comparisons:annotation.neighbor_comparisons};
   return {images,prompt:`\nUSER VISUAL MARKINGS (the extra labeled marked frame is an attention guide at its own stated timestamp):\n${JSON.stringify(metadata)}\nCoordinates are normalized to the unmirrored original camera image, not to the playback window. Follow the numbered labels to identify exactly which region or landmarks the person means. Do not treat drawn lines as anatomy. Reference comparisons are image-plane measurements, not proof of physiological change: perspective, pose, lighting, white balance and exposure can change them. Two-point width is not circumference; pixel distance is not physical length unless an explicit in-plane scale is present. Hue is undefined at low saturation. Keep the person's labels as attention cues, not facts to validate. Report relevant visible evidence and uncertainty; never invent hidden anatomy or causation.\n`};
 }
 

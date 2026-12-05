@@ -1,12 +1,10 @@
+import {resolveAnthropicModel} from '../services/anthropicModel.js';
 import Anthropic from '@anthropic-ai/sdk';
 import { writeAIForensicArtifact } from '../services/aiForensics.js';
 import { classifyProviderError, shouldRetryProviderError } from '../../src/lib/providerErrorClassifier.js';
 import { completePlainTextResponse } from '../services/completePlainTextResponse.js';
 
-const MODEL_MAP = {
-  claude_sonnet_4_6: process.env.ANTHROPIC_MODEL || 'claude-sonnet-4-6',
-  claude_sonnet_4_5: 'claude-sonnet-4-5-20250929',
-};
+
 
 function anthropicTimeoutMs() {
   const configured = Number(process.env.ANTHROPIC_TIMEOUT_MS || 600000);
@@ -132,7 +130,7 @@ export async function aiInvokeInternal({
     timeout: anthropicTimeoutMs(),
   });
   const wantsJson = !!response_json_schema;
-  const resolvedModel = MODEL_MAP[model] || process.env.ANTHROPIC_MODEL || model || 'claude-sonnet-4-6';
+  const resolvedModel = resolveAnthropicModel(model);
   const providerMessage = `${prompt}${jsonInstruction(response_json_schema, schema_mode)}`;
   const imageBlocks = imageBlocksFromPayload(images, max_images);
   const content = imageBlocks.length

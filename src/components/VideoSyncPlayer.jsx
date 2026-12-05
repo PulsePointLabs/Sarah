@@ -8,7 +8,7 @@ import VideoReviewDisplayControls from './VideoReviewDisplayControls.jsx';
 import VideoEventContextCard from "./VideoEventContextCard.jsx";
 import {useOverlayCardSetting} from './VideoOverlayPreferences.jsx';
 import VisualEventMarkup,{VisualEventSummary,VisualVideoOverlay} from './VisualEventMarkup.jsx';
-import {captureVisualFrame,captureVisualSource,selectVisualAnnotationView} from '../lib/visualEventAnnotation.js';
+import {capturePresentedVisualFrame,captureVisualFrame,captureVisualSource,selectVisualAnnotationView} from '../lib/visualEventAnnotation.js';
 import AnatomyEvidenceReview from "./AnatomyEvidenceReview.jsx";
 import TelemetryPickerMenu from './TelemetryPickerMenu.jsx';
 import StackedVideoViews from './StackedVideoViews.jsx';
@@ -966,7 +966,7 @@ export default function VideoSyncPlayer({
   const [events, setEvents] = useState(session.event_timeline || []);
   const [clearingEventAnnotations, setClearingEventAnnotations] = useState(false);
   const [clearEventError, setClearEventError] = useState("");
-  const annotationDraftFeedRef = useRef(null);
+  const annotationDraftFeedRef = useRef(null),annotationAnchorRef=useRef(null),lastPresentedFrameRef=useRef(null);
   const analysisField = isExploration ? "ai_body_exploration" : "ai_analysis";
   const [manualVisualReviews, setManualVisualReviews] = useState(
     Array.isArray(session?.[analysisField]?._manual_annotation_visual_reviews)
@@ -1716,14 +1716,13 @@ export default function VideoSyncPlayer({
     try {
       setAutoTagError("");
       const classification = await getEventClassification(cleanNote);
-      const m = parseInt(newMin, 10) || 0;
-      const s = Math.min(59, parseInt(newSec, 10) || 0);
+      const eventTime=annotationTime();
       const categories = newCatsTouched ? newCats : classification.categories;
       const ev = {
         event_id: typeof globalThis.crypto?.randomUUID === "function"
           ? `manual-${globalThis.crypto.randomUUID()}`
           : `manual-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
-        time_s: m * 60 + s,
+        time_s: eventTime,
         note: cleanNote,
         category: categories,
         source: "manual",
@@ -1738,7 +1737,7 @@ export default function VideoSyncPlayer({
       await saveEvents([...events, ev]);
       queueManualAnnotationVisualReview(ev, { feedOverride: annotationFeed, forceReview: ev.annotation_camera.role === "feet" });
       setLastUsedCat(categories[0] || "other");
-      setNewVisualAnnotation(null);
+      setNewVisualAnnotation(null);annotationAnchorRef.current=null;
       setNewNote(""); setNewMin(""); setNewSec(""); setNewCats([categories[0] || "other"]);
       setNewCatsTouched(false);
       setAutoTagSuggestion(null);
@@ -1766,13 +1765,22 @@ export default function VideoSyncPlayer({
     try{await dialogMicrophone.current?.stop();if(epoch!==dialogDictationEpoch.current)return;await commitAdd({resume:true,noteOverride:latestNewNoteRef.current});}finally{annotationSubmitPending.current=false;}
   };
 
+  const annotationTime=()=>{
+    const entered=(Number(newMin)||0)*60+Math.min(59.999999,Number(newSec)||0),anchor=annotationAnchorRef.current;
+    return anchor&&newMin===anchor.min&&newSec===anchor.sec?anchor.time:entered;
+  };
   const startAddAtPlayhead = () => {
     setNewVisualAnnotation(null);
     annotationDraftFeedRef.current = { ...selectedAnnotationFeedRef.current };
+    const video=videoRef.current,feed=annotationDraftFeedRef.current,camera={...annotationCameraFromFeed(feed),source_name:feed.fileName||feed.label||feed.key};
+    const shown=lastPresentedFrameRef.current,mediaTime=shown?.video===video&&(video.seeking||Math.abs(video.currentTime-shown.time)<.3)?shown.time:video?.currentTime;
     pauseReviewVideo();
+    const time=Number.isFinite(mediaTime)?mediaTime+(Number(camera.timelineOffsetSeconds)||0):playheadS;
+    const shownTime=Math.round(time*1000)/1000,min=String(Math.floor(shownTime/60)),sec=String(Number((shownTime%60).toFixed(3)));
+    let frame=null;try{frame=capturePresentedVisualFrame(video,camera,mediaTime);}catch{/* CORS decoder can capture the pinned time when marking opens. */}
+    annotationAnchorRef.current={time,min,sec,frame,camera};
     pulseHaptic(15);
-    setNewMin(String(Math.floor(playheadS / 60)));
-    setNewSec(String(Math.round(playheadS % 60)));
+    setPlayheadS(time);setNewMin(min);setNewSec(sec);
     setNewCats([lastUsedCat]);
     setNewCatsTouched(false);
     setAutoTagSuggestion(null);
@@ -1791,12 +1799,13 @@ export default function VideoSyncPlayer({
       let initial=event?.visual_annotation||(!event?newVisualAnnotation:null);if(cameraKey&&initial)initial=selectVisualAnnotationView(initial,cameraKey)||initial;
       if(initial){setVisualMarkupTarget({initial,event,index});return;}
       const owner=event?.annotation_camera;
-      const feed=owner?.key?{...videoFeeds[owner.key],key:owner.key,timelineOffsetSeconds:owner.timelineOffsetSeconds}:(event?selectedAnnotationFeedRef.current:videoFeeds.composite?.src?{...videoFeeds.composite,key:'composite'}:annotationDraftFeedRef.current||selectedAnnotationFeedRef.current);
+      const feed=owner?.key?{...videoFeeds[owner.key],key:owner.key,timelineOffsetSeconds:owner.timelineOffsetSeconds}:(cameraKey?{...videoFeeds[cameraKey],key:cameraKey}:event?selectedAnnotationFeedRef.current:annotationDraftFeedRef.current||selectedAnnotationFeedRef.current);
       if(!feed?.key)throw Error('Select and load the camera to annotate.');
       const video=feed.key===activeFeedKey?videoRef.current:videoFeedRefs.current[feed.key];
       const camera={...annotationCameraFromFeed(feed),source_name:feed.fileName||feed.label||feed.key};
-      const time=event?Number(event.time_s):(parseInt(newMin,10)||0)*60+Math.min(59,parseInt(newSec,10)||0);
-      const frame=video?await captureVisualFrame(video,camera,time):await captureVisualSource(feed.src,camera,time);
+      const time=event?Number(event.time_s):annotationTime(),anchor=annotationAnchorRef.current;
+      const pinned=!event&&anchor?.frame&&anchor.time===time&&anchor.camera.key===camera.key;
+      const frame=pinned?anchor.frame:video?await captureVisualFrame(video,camera,time):await captureVisualSource(feed.src,camera,time);
       setVisualMarkupTarget({initial:{version:1,frame,camera,shapes:[],calibration:null},event,index});
     }catch(error){showQuickNotice(error.message||'Could not capture this event frame.','error');if(!event)setAutoTagError(error.message);}
   };
@@ -2122,6 +2131,9 @@ export default function VideoSyncPlayer({
     playbackBufferRef.current = controller;
     return () => { controller.dispose(); if(playbackBufferRef.current===controller)playbackBufferRef.current=null; };
   }, [videoSrc, fullTelemetryView, cameraLayout, activeFeedKey]);
+
+  // Track presented (rather than React timeupdate) timestamps for frozen notes.
+  useEffect(()=>{const video=videoRef.current;if(!video?.requestVideoFrameCallback)return;let id,active=true;const frame=(_,metadata)=>{if(!active)return;lastPresentedFrameRef.current={video,time:metadata.mediaTime};id=video.requestVideoFrameCallback(frame);};id=video.requestVideoFrameCallback(frame);return()=>{active=false;video.cancelVideoFrameCallback?.(id);if(lastPresentedFrameRef.current?.video===video)lastPresentedFrameRef.current=null;};},[videoSrc,fullTelemetryView,cameraLayout,activeFeedKey]);
 
   // Sync video → playhead
   const handleTimeUpdate = useCallback(() => {
@@ -2460,9 +2472,9 @@ export default function VideoSyncPlayer({
       }
 
       // M: toggle timestamped voice annotation. Playback resumes only after transcription + save.
-      if (code === "KeyM" && !inInput && !addingNew && !e.repeat) {
+      if (['KeyM','KeyS'].includes(code) && !inInput && !addingNew && !e.repeat) {
         e.preventDefault();
-        openEventEditorRef.current?.(true);
+        openEventEditorRef.current?.(code==='KeyM');
       }
 
 
@@ -2838,7 +2850,7 @@ export default function VideoSyncPlayer({
             mediaStreamRef.current?.getTracks().forEach(track=>track.stop());
             stopListening();
             setIsListening(false);setInterimText('');setDictationLevel(0);
-            setAddingNew(false);
+            setAddingNew(false);annotationAnchorRef.current=null;
             setAutoTagging(false);
             setSavingEvent(false);
             autoTagRequestIdRef.current += 1;
@@ -2875,7 +2887,7 @@ export default function VideoSyncPlayer({
               <button onClick={togglePlay}>{(isPlaying || playbackBuffer.waiting) ? "Pause" : "Play"}</button>
               <button onClick={() => toggleSubjective("near_climax")}>{subjective.episodes.some(e => e.end_s == null && e.kind !== "climax") ? "End near climax (N)" : "Start near climax (N)"}</button>
               <button onClick={() => toggleSubjective("climax")}>{subjective.episodes.some(e => e.end_s == null && e.kind === "climax") ? "End climax (C)" : "Start climax (C)"}</button>
-              <button onClick={() => telemetryWindow.target.dispatchEvent(new telemetryWindow.target.KeyboardEvent("keydown", {code:"KeyM",bubbles:true}))}>Annotate (M)</button>
+              <button onClick={() => telemetryWindow.target.dispatchEvent(new telemetryWindow.target.KeyboardEvent("keydown", {code:"KeyS",bubbles:true}))}>Annotate (S)</button><button onClick={() => telemetryWindow.target.dispatchEvent(new telemetryWindow.target.KeyboardEvent("keydown", {code:"KeyM",bubbles:true}))}>Dictate (M)</button>
               <button onClick={toggleMonitorImmersive}>Fullscreen (F)</button>
               <button onClick={telemetryWindow.close}>Single window</button>
               <span role="status">{subjective.error || (subjective.saving ? "Saving episode..." : "")}</span>
@@ -3082,7 +3094,7 @@ export default function VideoSyncPlayer({
         <DialogContent
           onEscapeKeyDown={event=>{if(visualMarkupTarget)event.preventDefault();}}
           onKeyDownCapture={event=>{
-            if(event.target.closest('[data-anatomy-dialog]')||event.isComposing||event.repeat||event.ctrlKey||event.metaKey||event.altKey)return;
+            if(!addingNew||event.target.closest('[data-anatomy-dialog]')||event.isComposing||event.repeat||event.ctrlKey||event.metaKey||event.altKey)return;
             const code=videoShortcutCode(event),typing=['INPUT','TEXTAREA','SELECT'].includes(event.target.tagName);
             if(code==='KeyM'&&(!typing||['requesting','listening','transcribing'].includes(dialogMicrophone.current?.phase))){event.preventDefault();event.stopPropagation();void toggleListening();}
             if(event.key==='Enter'&&!event.shiftKey&&event.target.tagName==='TEXTAREA'){event.preventDefault();event.stopPropagation();void submitAnnotation();}
@@ -3090,7 +3102,7 @@ export default function VideoSyncPlayer({
           data-dictation-phase={dictationPhase}
           foreignWindowOpen={addingNew}
           onForeignClose={() => handleAnnotationOpenChange(false)}
-          foreignWindowLabel={`New Event at ${fmtMmSs(playheadS)}`}
+          foreignWindowLabel={`New Event at ${fmtMmSs(annotationTime())}`}
           portalContainer={telemetryWindow.target ? telemetryWindow.target.document.body : fullTelemetryView
             ? fullTelemetryRootRef.current
             : fullscreenActive ? fullscreenSurfaceRef.current : undefined}
@@ -3098,7 +3110,7 @@ export default function VideoSyncPlayer({
           className="video-event-editor !z-[12001] max-h-[90dvh] overflow-y-auto text-base w-[calc(100vw-2rem)] max-w-lg rounded-xl border-primary/30 bg-card p-4 sm:left-auto sm:right-6 sm:top-auto sm:bottom-6 sm:translate-x-0 sm:translate-y-0"
         >
           <DialogHeader className="pr-8">
-            <DialogTitle className="text-sm text-primary">New Event at {fmtMmSs(playheadS)}</DialogTitle>
+            <DialogTitle className="text-sm text-primary">New Event at {fmtMmSs(annotationTime())}</DialogTitle>
             <DialogDescription className="text-xs">
               Capture the current video moment and save it back to this {recordLabel}.
             </DialogDescription>
@@ -3108,7 +3120,7 @@ export default function VideoSyncPlayer({
               <input type="number" min={0} value={newMin} onChange={(e) => setNewMin(e.target.value)}
                 placeholder="min" className="w-16 text-xs font-mono text-center bg-background border border-border rounded px-2 py-1.5" />
               <span className="text-muted-foreground font-bold">:</span>
-              <input type="number" min={0} max={59} value={newSec} onChange={(e) => setNewSec(e.target.value)}
+              <input type="number" min={0} max={59.999999} step="any" value={newSec} onChange={(e) => setNewSec(e.target.value)}
                 placeholder="sec" className="w-16 text-xs font-mono text-center bg-background border border-border rounded px-2 py-1.5" />
             </div>
             <button type="button" className="visual-event-open" onClick={()=>openVisualMarkup()}>Highlight / measure this frame</button>
