@@ -1,7 +1,7 @@
 export const BUILD_INFO = {
   "appName": "Sarah",
-  "version": "0.1.329",
-  "commit": "03f7838",
-  "commitMessage": "Port Sarah Monitor native card rendering across full telemetry",
-  "builtAt": "2026-12-03T02:46:20.201Z"
+  "version": "0.1.330",
+  "commit": "38ab53a",
+  "commitMessage": "Simplify anatomical marking and pin annotations to the displayed frame",
+  "builtAt": "2026-12-05T05:39:08.977Z"
 };
