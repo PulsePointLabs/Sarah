@@ -85,6 +85,7 @@ export function compareVisualAnnotations(current,reference) {
   const sameResolution=(current.frame.source_width||current.frame.width)===(reference.frame.source_width||reference.frame.width)
     &&(current.frame.source_height||current.frame.height)===(reference.frame.source_height||reference.frame.height);
   return current.shapes.flatMap(shape=>{
+    if(/^hand-[12]$/.test(shape.area_key))return []; // Image order does not establish identity across frames.
     const matches=reference.shapes.filter(s=>isVisualRegion(shape)&&isVisualRegion(s)?visualArea(s).key===visualArea(shape).key:s.type===shape.type&&s.label.trim().toLowerCase()===shape.label.trim().toLowerCase());
     if(matches.length!==1||current.shapes.filter(s=>isVisualRegion(shape)&&isVisualRegion(s)?visualArea(s).key===visualArea(shape).key:s.type===shape.type&&s.label.trim().toLowerCase()===shape.label.trim().toLowerCase()).length!==1)return [];
     const previous=matches[0],m=shape.metrics||{},p=previous.metrics||{},delta={};

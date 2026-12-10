@@ -1,4 +1,5 @@
 import ReviewEpisodeStatus from './ReviewEpisodeStatus.jsx';
+import {visualCameraAreas,visualCameraScope,visualArea} from '../lib/visualAnatomy.js';
 import {buildMarkedReviewEvidence,markedReviewPrompt,MARKED_REVIEW_SCHEMA} from '../lib/visualMarkedReview.js';
 import {useReviewDisplayBack} from '../hooks/useReviewDisplayBack.js';
 import {createVideoPlaybackBuffer} from '../lib/videoPlaybackBuffer.js';
@@ -1736,7 +1737,7 @@ export default function VideoSyncPlayer({
         },
       };
       await saveEvents([...events, ev]);
-      queueManualAnnotationVisualReview(ev, { feedOverride: annotationFeed, forceReview: ev.annotation_camera.role === "feet" });
+      if(!ev.visual_annotation?.ai_review?.summary)queueManualAnnotationVisualReview(ev, { feedOverride: annotationFeed, forceReview: ev.annotation_camera.role === "feet" });
       setLastUsedCat(categories[0] || "other");
       setNewVisualAnnotation(null);annotationAnchorRef.current=null;
       setNewNote(""); setNewMin(""); setNewSec(""); setNewCats([categories[0] || "other"]);
@@ -1826,8 +1827,12 @@ export default function VideoSyncPlayer({
   };
   const reviewVisualMarkup=async(annotation,reference,nextReference,observation)=>{
     const evidence=await buildMarkedReviewEvidence(annotation,reference,nextReference);
-    const result=await base44.integrations.Core.InvokeLLM({foreground:true,model:'claude_sonnet_4_6',temperature:0,max_tokens:2600,max_images:evidence.images.length,images:evidence.images,response_json_schema:MARKED_REVIEW_SCHEMA,prompt:`${markedReviewPrompt(observation)}\n${buildSarahPersonalityPrompt(readSarahPersonalitySettings(),{isTechnical:false})}\n${evidence.prompt}\nFINAL CHECK: Use only the shown frames and the user's stated context. Do not invent active stimulation, toe curling, plantar flexion or scrotal contraction. Show times as mm:ss. Plain English, short region findings, no repeated caveats.`});
-    return {summary:String(result?.summary||''),findings:Array.isArray(result?.findings)?result.findings:[]};
+    const allowed=visualCameraAreas(annotation.camera);
+    const permitted=[...new Set(annotation.shapes.filter(s=>s.type!=='scale').map(visualArea))].filter(a=>
+      allowed.some(candidate=>candidate.key===a.key)||(allowed.some(candidate=>candidate.key==='left-hand')&&/^hand-[12]$/.test(a.key)));
+    const reviewSchema={...MARKED_REVIEW_SCHEMA,properties:{...MARKED_REVIEW_SCHEMA.properties,findings:{type:'array',items:{...MARKED_REVIEW_SCHEMA.properties.findings.items,properties:{...MARKED_REVIEW_SCHEMA.properties.findings.items.properties,region:{type:'string',enum:[...new Set(permitted.map(a=>a.region))]}}}}}};
+    const result=await base44.integrations.Core.InvokeLLM({foreground:true,model:'claude_sonnet_4_6',temperature:0,max_tokens:2600,max_images:evidence.images.length,images:evidence.images,response_json_schema:reviewSchema,prompt:`${markedReviewPrompt(observation,annotation.camera)}\n${buildSarahPersonalityPrompt(readSarahPersonalitySettings(),{isTechnical:false})}\n${evidence.prompt}\nFINAL CHECK: Use only the shown frames and the user's stated context. ${visualCameraScope(annotation.camera)} Return findings only for visible marked areas. Show times as mm:ss. Plain English, short region findings, no repeated caveats.`});
+    return {summary:String(result?.summary||''),findings:Array.isArray(result?.findings)?result.findings.filter(f=>permitted.some(a=>f.area_key?a.key===f.area_key:a.region===f.region)):[]};
   };
   const captureMarkupCamera=async(key,time)=>{
     const feed=videoFeeds[key];if(!feed?.src)throw Error('Load this camera in Video Feeds before marking it.');
@@ -1841,7 +1846,7 @@ export default function VideoSyncPlayer({
     if(identity!==(feed.fingerprint||feed.localPath||feed.fileName))throw Error('The loaded video differs from this marked camera. Load the original video first.');
     return captureVisualSource(feed.src,annotation.camera,annotation.frame.session_time_s);
   };
-  const renderVisualMarkup=()=>visualMarkupTarget?<VisualEventMarkup key={visualMarkupTarget.event?.event_id||'new-event'} initial={visualMarkupTarget.initial} eventId={visualMarkupTarget.event?.event_id} events={events} observation={visualMarkupTarget.event?.note||latestNewNoteRef.current||''} cameras={VIDEO_FEED_SLOTS.map(slot=>({key:slot.key,label:({'composite':'Main / PiP','main':'Main close-up','lower_body':'Feet','lateral':'Lateral'})[slot.key],available:Boolean(videoFeeds[slot.key]?.src)}))} onCameraChange={captureMarkupCamera} onRecapture={recaptureVisualMarkup} onApply={applyVisualMarkup} onReview={reviewVisualMarkup} onClose={()=>setVisualMarkupTarget(null)}/>:null;
+  const renderVisualMarkup=()=>visualMarkupTarget?<VisualEventMarkup key={visualMarkupTarget.event?.event_id||'new-event'} initial={visualMarkupTarget.initial} eventId={visualMarkupTarget.event?.event_id} events={events} observation={visualMarkupTarget.event?.note||latestNewNoteRef.current||''} cameras={VIDEO_FEED_SLOTS.map(slot=>({key:slot.key,label:({'composite':'Main / PiP','main':'Main close-up','lower_body':'Feet','lateral':'Lateral'})[slot.key],available:Boolean(videoFeeds[slot.key]?.src)}))} onCameraChange={captureMarkupCamera} onRecapture={recaptureVisualMarkup} onApply={applyVisualMarkup} onSuggest={params=>base44.integrations.Core.InvokeLLM(params)} onReview={reviewVisualMarkup} onClose={()=>setVisualMarkupTarget(null)}/>:null;
 
   const chartData = useMemo(() => timelineRows
     .map((r) => ({
@@ -3124,8 +3129,7 @@ export default function VideoSyncPlayer({
               <input type="number" min={0} max={59.999999} step="any" value={newSec} onChange={(e) => setNewSec(e.target.value)}
                 placeholder="sec" className="w-16 text-xs font-mono text-center bg-background border border-border rounded px-2 py-1.5" />
             </div>
-            <button type="button" className="visual-event-open" onClick={()=>openVisualMarkup()}>Highlight / measure this frame</button>
-            {newVisualAnnotation&&<VisualEventSummary annotation={newVisualAnnotation} onOpen={key=>openVisualMarkup(null,null,key)}/>}
+            <button type="button" className="visual-event-open" onClick={()=>openVisualMarkup()}>{newVisualAnnotation?.shapes?.length?`Edit frame marks · ${newVisualAnnotation.camera.label} · ${newVisualAnnotation.shapes.length} marks`:'Highlight / measure this frame'}</button>
             {visualMarkupTarget&&!visualMarkupTarget.event&&renderVisualMarkup()}
             <CategorySelector
               selected={newCats}
@@ -4499,7 +4503,7 @@ export default function VideoSyncPlayer({
                       </div>
                     )}
                     <button type="button" onClick={() => seekToEvent(ev, i)} className="text-left text-xs text-foreground leading-snug">{ev.note}</button>
-                    <VisualEventSummary annotation={ev.visual_annotation} onOpen={key=>openVisualMarkup(ev,i,key)}/>
+                    {ev.visual_annotation?.shapes?.length?<button type="button" className="visual-event-open" onClick={()=>openVisualMarkup(ev,i)}>View marks &amp; findings · {ev.visual_annotation.shapes.length} marks · {ev.visual_annotation.camera?.label}</button>:<VisualEventSummary annotation={ev.visual_annotation} onOpen={key=>openVisualMarkup(ev,i,key)}/>}
                     <ManualNoteSarahRead
                       review={manualReviewForEvent(ev)}
                       pending={[...pendingManualReviewIds].some(key => key.endsWith(`:${manualReviewEventKey(ev)}`))}

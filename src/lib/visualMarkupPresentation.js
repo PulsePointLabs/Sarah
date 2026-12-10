@@ -1,5 +1,5 @@
-import {visualArea} from './visualAnatomy.js';
-export const VISUAL_REGIONS=['Scrotum','Penis / glans','Feet','Toes','Skin','Other'];
+import {visualArea,VISUAL_AREAS} from './visualAnatomy.js';
+export const VISUAL_REGIONS=['Scrotum','Penis / glans','Feet','Toes','Skin','Other',...new Set(VISUAL_AREAS.slice(8).map(a=>a.region))];
 export function visualRegion(shape){
   if(shape.area_key||shape.body_area)return visualArea(shape).region;
   const text=`${shape.aspect||''} ${shape.label||''}`.toLowerCase();
@@ -56,6 +56,7 @@ export const VISUAL_ASPECTS={
  'Toes':['Toe position','Toe angle','Toe skin color'],
  'Skin':['Skin tone','Skin color patch','Skin appearance'],
  'Other':['Other'],
+ ...Object.fromEntries(VISUAL_AREAS.slice(8).map(a=>[a.region,a.aspects])),
 };
 export function formatVisualProse(value){
  return String(value||'').replace(/\b(\d+(?:\.\d+)?)\s*(?:seconds?|secs?|s)\b/gi,(_,s)=>{const n=Math.max(0,Math.round(Number(s)));return `${Math.floor(n/60)}:${String(n%60).padStart(2,'0')}`;});

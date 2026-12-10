@@ -46,3 +46,14 @@
 .visual-markup-stage[data-edit-bounds=true] canvas{cursor:grab}
 
 .visual-camera-picker button{display:flex;align-items:center;gap:8px}.visual-camera-picker kbd{font-size:12px;opacity:.65;border:1px solid #5d7181;border-radius:4px;padding:0 4px}
+.visual-copilot { display:grid; gap:5px; }
+.visual-copilot>button { background:#16483e; color:#cdfff0; border-color:#40816d; font-weight:650; }
+.visual-copilot small { color:#afc5cf; font-size:13px; }
+.visual-markup-editor aside details>summary { cursor:pointer; font-weight:600; }
+.visual-markup-editor aside .visual-tool-guide:not([open]),.visual-markup-editor aside details.visual-control-card:not([open]) { display:block; padding:7px 10px; }
+.visual-markup-editor .visual-region-choices { gap:4px; }
+.visual-markup-editor .visual-region-choices>button { min-height:32px; font-size:14px!important; }
+
+.visual-markup-editor [hidden] { display:none!important; }
+.visual-markup-editor footer>div { margin-left:auto; display:flex; flex-wrap:wrap; justify-content:flex-end; gap:5px; }
+.visual-markup-editor footer button:last-child { background:#145a4b; border-color:#47967f; }

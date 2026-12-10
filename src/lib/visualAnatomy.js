@@ -8,7 +8,22 @@ export const VISUAL_AREAS=[
  {key:'right-toes',label:'Right toes',region:'Toes',color:'#34d399',aspects:['Position','Color','Angle']},
  {key:'skin',label:'Skin patch',region:'Skin',color:'#fcd34d',aspects:['Appearance','Color']},
  {key:'other',label:'Other',region:'Other',color:'#fb923c',aspects:['Appearance','Position']},
+ ...['Left hand','Right hand','Left thigh','Right thigh','Left knee','Right knee','Left lower leg','Right lower leg','Pelvis','Abdomen','Chest','Head','Shoulders','Left arm','Right arm','Hand 1','Hand 2'].map((label,i)=>({
+   key:label.toLowerCase().replaceAll(' ','-'),label,region:label,color:['#93c5fd','#60a5fa','#a3e635','#84cc16','#fda4af','#fb7185','#5eead4','#2dd4bf','#c084fc','#fde68a','#fdba74','#f5d0fe','#a5b4fc','#bae6fd','#818cf8','#67e8f9','#22d3ee'][i],aspects:['Position','Appearance','Color'],
+ })),
 ];
+const lowerBody=['left-foot','right-foot','left-toes','right-toes','left-lower-leg','right-lower-leg','left-knee','right-knee','left-thigh','right-thigh','pelvis'];
+const mainBody=['abdomen','penis','scrotum','left-hand','right-hand','left-thigh','right-thigh','pelvis','chest'];
+export function visualCameraAreas(camera) {
+ const key=camera?.key;
+ const keys=key==='lower_body'||camera?.role==='feet'?lowerBody:key==='lateral'?[...mainBody,...lowerBody,'head','shoulders','left-arm','right-arm']:mainBody;
+ return [...new Set([...keys,'skin','other'])].map(key=>VISUAL_AREAS.find(a=>a.key===key));
+}
+export function visualCameraScope(camera){
+ if(camera?.key==='lower_body'||camera?.role==='feet')return 'Feet camera. Follow visible toes, feet, lower legs, knees, thighs and pelvis. Stay within that lower-body field.';
+ if(camera?.key==='lateral')return 'Lateral camera. Inspect the visible side profile from head through toes, including torso, arms and hands. Occluded far-side limbs may be impossible to identify.';
+ return 'Main camera. Inspect the dominant full-size image: visible hands, abdomen, thighs, genital anatomy and chest. Ignore every picture-in-picture inset.';
+}
 export function visualArea(shape={}){
  const explicit=VISUAL_AREAS.find(a=>a.key===shape.area_key||a.key===shape.body_area||a.label===shape.body_area);
  if(explicit)return explicit;
