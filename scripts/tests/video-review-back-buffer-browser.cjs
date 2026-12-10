@@ -21,6 +21,6 @@ const {chromium}=require(path.join(os.homedir(),'.cache/codex-runtimes/codex-pri
  });assert.equal(evidence.calls,0,JSON.stringify(evidence));assert.deepEqual(evidence.texts,[]);assert.equal(evidence.zero,false);
  const latency=await p.evaluate(async()=>{
   const {createReviewMicrophone}=await import('/src/lib/reviewMicrophone.js');const c=new AudioContext(),d=c.createMediaStreamDestination(),o=c.createOscillator();o.connect(d);o.start();let first=null,started=performance.now();const mic=createReviewMicrophone({getUserMedia:async()=>d.stream,createRecorder:s=>new MediaRecorder(s,{mimeType:'audio/webm;codecs=opus'}),transcribe:async()=> 'left toes flexed',onText:t=>{if(first===null)first=performance.now()-started;},onState:()=>{}});await mic.start();await new Promise(r=>setTimeout(r,1400));await mic.stop();o.stop();await c.close();return first;
- });assert.ok(latency>0&&latency<1400,`first preview ${latency}ms`);
- assert.deepEqual(errors,[]);console.log('PASS Backspace/browser Back/mouse Back/native Back restore one display level; typing protected; real silent MediaRecorder audio never transcribes You; first live preview '+Math.round(latency)+'ms');
+ });assert.ok(latency>=1400,`final text ${latency}ms`);
+ assert.deepEqual(errors,[]);console.log('PASS Backspace/browser Back/mouse Back/native Back restore one display level; typing protected; real silent MediaRecorder audio never transcribes You; stable final text after stop '+Math.round(latency)+'ms');
  }finally{await browser.close();}})().catch(e=>{console.error(e);process.exitCode=1;});

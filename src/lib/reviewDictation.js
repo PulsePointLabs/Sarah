@@ -7,7 +7,9 @@ export function smoothReviewDictation(raw) {
     if(tail.trim().split(/\s+/).length>6 || /\b(is|are|was|were|has|have|had|will|can|could|should|would)\b/i.test(tail))return whole;
     return ` ${join.toLowerCase()} ${tail}${end}`;
   });
-  return formatReviewDictation(text);
+  // Preserve literal descriptions like "engulfed by the sleeve".
+  const corrected = text.replace(/(\b(?:glans|shaft|penis)\s+(?:(?:is|was|appears|looks|seems|remains|to|be|more|less|still|slightly|partially|fully)\s+)+)engulfed\b(?!\s+(?:by|in)\b)/gi, '$1engorged');
+  return formatReviewDictation(corrected);
 }
 
 // Revise the current spoken span while preserving typing before/after it.

@@ -86,6 +86,12 @@ function FloatingTelemetry({ id, label, children, controller }) {
   const drag = useRef(null),pointers=useRef(new Map());
   const root=useRef(null),latest=useRef(null),wheelGesture=useRef(null),wheelTimer=useRef(null);
   const suppressClick = useRef(false);
+  const hold = useRef(null);
+  const cancelHold = () => {
+    clearTimeout(hold.current?.timer);
+    hold.current = null;
+  };
+  useEffect(() => cancelHold, []);
   const [preview, setPreview] = useState(null);
   const [expanded,setExpanded]=useState(false);
 
@@ -113,14 +119,19 @@ function FloatingTelemetry({ id, label, children, controller }) {
     if (event.button !== 0) return;
 
     event.preventDefault(); event.stopPropagation();
+    beginDrag(event.currentTarget, event.pointerId, event.clientX, event.clientY, mode);
+  };
+  const beginDrag = (element, pointerId, clientX, clientY, mode) => {
+    cancelHold();
     suppressClick.current = true;
     controller.setActiveId(id);
-    event.currentTarget.focus(); event.currentTarget.setPointerCapture(event.pointerId);
+    element.focus({preventScroll:true}); element.setPointerCapture(pointerId);
     const bounds = controller.target.getBoundingClientRect();
     const points=[...pointers.current.values()],dual=points.length===2;
-    drag.current = { mode, x:dual?points.reduce((s,p)=>s+p.x,0)/2:event.clientX,y:dual?points.reduce((s,p)=>s+p.y,0)/2:event.clientY,dual,bounds, box: savedBox, next: savedBox, moved:false };
+    drag.current = { mode, x:dual?points.reduce((s,p)=>s+p.x,0)/2:clientX,y:dual?points.reduce((s,p)=>s+p.y,0)/2:clientY,dual,bounds, box: savedBox, next: savedBox, moved:false };
   };
   const move = event => {
+    if (hold.current && Math.hypot(event.clientX-hold.current.x,event.clientY-hold.current.y)>8) cancelHold();
     const d = drag.current;
     if (!d || !d.bounds.width || !d.bounds.height) return;
     if(pointers.current.has(event.pointerId))pointers.current.set(event.pointerId,{x:event.clientX,y:event.clientY});
@@ -135,11 +146,11 @@ function FloatingTelemetry({ id, label, children, controller }) {
     d.next=controller.preview(id,candidate,{mode:d.mode,snap:!event.altKey});
     setPreview(d.next);
   };
-  const stop = event => { const d=drag.current; drag.current=null;pointers.current.clear(); setPreview(null);
+  const stop = event => { cancelHold(); const d=drag.current; drag.current=null;pointers.current.clear(); setPreview(null);
     if(event.type==='pointercancel'||!d?.moved)suppressClick.current=false;
     if (d?.moved && event.type!=='pointercancel') controller.update(id,d.next,{mode:d.mode,snap:!event.altKey});else controller.cancelPreview();
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId); };
-  const pointerProps = { onPointerMove: move, onPointerUp: stop, onPointerCancel: stop, onLostPointerCapture: () => { drag.current = null; setPreview(null);controller.cancelPreview(); } };
+  const pointerProps = { onPointerMove: move, onPointerUp: stop, onPointerCancel: stop, onLostPointerCapture: event => { if (event.target !== event.currentTarget) return; cancelHold(); pointers.current.clear(); drag.current = null; setPreview(null);controller.cancelPreview(); } };
   const keyboard = (event, mode) => {
     if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
     event.preventDefault();event.stopPropagation();
@@ -169,12 +180,18 @@ function FloatingTelemetry({ id, label, children, controller }) {
     onFocus={()=>controller.setActiveId(id)}
     onKeyDown={keyDown}
     onPointerDown={event => {
-      if (event.target.closest('button,input,select,textarea,[role=slider]')) return;
+      if (!event.currentTarget.contains(event.target) || event.button !== 0 ||
+          event.target.closest('button,a,input,select,textarea,summary,[contenteditable=true],[role=slider]')) return;
       event.currentTarget.focus({preventScroll:true});
       controller.setActiveId(id);
-      if(event.pointerType==='touch'){pointers.current.set(event.pointerId,{x:event.clientX,y:event.clientY});if(pointers.current.size===2)start(event,'move');}
-      else if (event.ctrlKey) start(event, 'move');
-    }} {...pointerProps}
+      if(event.pointerType==='touch'){pointers.current.set(event.pointerId,{x:event.clientX,y:event.clientY});if(pointers.current.size===2){start(event,'move');return;}}
+      if (event.ctrlKey) { start(event, 'move'); return; }
+      cancelHold();
+      const {currentTarget, pointerId, clientX, clientY} = event;
+      hold.current = {x:clientX,y:clientY,timer:setTimeout(() => {
+        beginDrag(currentTarget,pointerId,clientX,clientY,'move');
+      }, 350)};
+    }} onPointerLeave={() => {if (!drag.current){cancelHold();pointers.current.clear();}}} {...pointerProps}
     onClickCapture={event => { if (suppressClick.current) { event.preventDefault(); event.stopPropagation(); suppressClick.current = false; } }}
     style={{ left: `${box.x*100}%`, top: `${box.y*100}%`, width: `${box.w*100}%`, height: `${box.h*100}%`, '--overlay-accent':accent,'--overlay-accent-rgb':rgb,...monitorPanelStyle(rgb,controller.options.fadeReadings?1:opacity),opacity:controller.options.fadeReadings?opacity:1,zIndex: preview||controller.activeId===id ? 100 : 1 }}>
     <header className="video-overlay-handlebar"><button type="button" aria-label={`Move ${label} overlay`} onClick={()=>controller.setActiveId(id)} onPointerDown={event=>start(event,'move')} onKeyDown={event=>keyboard(event,'move')} {...pointerProps}>{identity.label}<span className="monitor-native-unit">{id==='civet'?pressureUnit:identity.unit}</span></button><div data-native-toolbar-slot/><button type="button" aria-label={`Expand ${label} overlay`} onClick={()=>setExpanded(true)}>⤢</button></header>
@@ -203,7 +220,7 @@ export default function VideoTelemetryOverlays({ children, controller, resizable
   for(const entry of overlayEntries){const index=entries.findIndex(item=>item.id===entry.id);if(index>=0)entries[index]=entry;else entries.push(entry);}
   const missing = Object.keys(controller.boxes).filter(id => !entries.some(entry => entry.id === id));
   const picker = <TelemetryPickerMenu key="overlay-picker" label="Add overlays to video" summary={`${Object.keys(controller.boxes).length} selected`}
-    help="Drag a header to move, or a corner to resize. Snap uses a 24 px grid; hold Alt for fine placement. Neighbors stay still while dragging and move on a deliberate overlapping drop. Selected cards hide while their data is unavailable and return at their saved position when data arrives. Layout and card options are shared across sessions."
+    help="Hold a card to move it, drag its header immediately, or drag a corner to resize. Snap uses a 24 px grid; hold Alt for fine placement. Neighbors stay still while dragging and move on a deliberate overlapping drop. Selected cards hide while their data is unavailable and return at their saved position when data arrives. Layout and card options are shared across sessions."
     notice={controller.notice} options={[{id:'snap-grid',label:'Snap to grid',checked:controller.options.snap,onChange:()=>controller.setSnap(!controller.options.snap)},...entries.map(({id,label})=>({id,label,checked:Boolean(controller.boxes[id]),onChange:()=>controller.toggle(id)})),
       ...missing.map(id=>({id,label:`${id} · no data (remove)`,checked:true,onChange:()=>controller.toggle(id)}))]} />;
   return <><ResizableVideoTelemetry enabled={resizable} dashboard={dashboard}>{visibleChildren}</ResizableVideoTelemetry>

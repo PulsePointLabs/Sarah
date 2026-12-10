@@ -1,7 +1,7 @@
 import {inspectReviewAudio,formatReviewDictation} from './reviewDictation.js';
 // One owner for the annotation microphone. Permission, capture and transcription
 // have separate states; canceled generations can never modify another draft.
-export function createReviewMicrophone({getUserMedia,createRecorder,transcribe,onText,onState,onLevel=()=>{},createMeter,inspectAudio=inspectReviewAudio,previewMs=850}){
+export function createReviewMicrophone({getUserMedia,createRecorder,transcribe,onText,onState,onLevel=()=>{},createMeter,inspectAudio=inspectReviewAudio,previewMs=2000}){
   let generation=0,phase='idle',session=null;
   const state=(next,message='')=>{phase=next;onState(next,message);};
   const release=s=>{if(!s)return;clearInterval(s.timer);s.disposeMeter?.();s.disposeMeter=null;s.stream?.getTracks().forEach(track=>track.stop());};
@@ -28,7 +28,7 @@ export function createReviewMicrophone({getUserMedia,createRecorder,transcribe,o
     get phase(){return phase;},
     async start(){
       if(['requesting','listening','transcribing'].includes(phase))return;
-      const s={id:++generation,chunks:[],last:'',preview:null,finishing:false,previewSize:0};session=s;
+      const s={id:++generation,chunks:[],last:'',previousGuess:'',preview:null,finishing:false,previewSize:0};session=s;
       s.done=new Promise(resolve=>{s.resolve=resolve;});state('requesting');
       try{
         s.stream=await getUserMedia();if(!current(s)){release(s);return;}
@@ -42,7 +42,13 @@ export function createReviewMicrophone({getUserMedia,createRecorder,transcribe,o
           if(!current(s)||phase!=='listening'||s.preview||!s.chunks.length||s.previewSize===s.chunks.length)return;
           s.previewSize=s.chunks.length;
           const blob=new Blob(s.chunks,{type:s.mime});
-          s.preview=recognize(s,blob).then(text=>{if(current(s)&&phase==='listening')apply(s,text);}).catch(()=>{}).finally(()=>{s.preview=null;});
+          s.preview=recognize(s,blob).then(text=>{if(!current(s)||phase!=='listening')return;
+            // Only display complete sentences that survived a second listening pass.
+            let agreed=0;
+            while(agreed<text.length && text[agreed]===s.previousGuess[agreed])agreed++;
+            const stable=text.slice(0,agreed).match(/^.*[.!?](?=\s|$)/u)?.[0];
+            if(stable && stable.startsWith(s.last) && stable.length>s.last.length)apply(s,stable);
+            s.previousGuess=text;}).catch(()=>{}).finally(()=>{s.preview=null;});
         },previewMs);
       }catch(error){release(s);if(current(s)){state('error',error.message||'Microphone access failed.');s.resolve('');}}
     },

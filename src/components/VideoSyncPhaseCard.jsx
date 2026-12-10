@@ -2,8 +2,6 @@ import {createPortal} from "react-dom";
 import MonitorTrendChart from './MonitorTrendChart.jsx';
 import './reviewMonitorCards.css';
 import MonitorStatChips from './MonitorStatChips.jsx';
-import MonitorNativeStrip from './MonitorNativeStrip.jsx';
-import {monitorTrendStrength} from '../lib/monitorNativeLayout.js';
 import {useOverlayCardSetting,VideoOverlayPreferenceScope} from './VideoOverlayPreferences.jsx';
 import { useContext,useLayoutEffect,useMemo, useRef, useState, useEffect } from "react";
 import { buildPhaseEvidence, phaseEvidenceAt, PHASE_COLORS as COLORS, savedPhaseMarkers } from "../lib/videoSyncPhaseEvidence.js";
@@ -37,7 +35,17 @@ export default function VideoSyncPhaseCard({ timelineRows, session, playheadS, x
   return (
     <section ref={plotRef} aria-label={physiologicalLoad ? "Physiological load at playhead" : "Phase evidence at playhead"} className="review-monitor-phase video-phase-card" data-native-phase-strip={floating}
       style={{'--phase-color':color,'--phase-cue-fill':colorCue?`${color}12`:'transparent'}}>
-      {floating?<><button className="monitor-native-detail-button" aria-label="Phase details" onClick={()=>setEvidenceOpen(true)}>•••</button><MonitorNativeStrip value={phaseLabel} chars={9} color={color} strength={monitorTrendStrength(stripRows,stripField,playheadS,12)} rows={stripRows} field={stripField} at={playheadS} extras={[{label:physiologicalLoad?'Load':'Approach',value:(physiologicalLoad?current.load:current.approach)==null?'—':Math.round(physiologicalLoad?current.load:current.approach),color:'#fb7185'},{label:physiologicalLoad?'Sustained':'Plateau',value:current.plateau??'—',color:'#ffd43b'},{label:'Recovery',value:current.recovery??'—',color:'#38bdf8'},{label:'HR',value:current.delta==null?'—':signed(current.delta)}]}/></>:<>
+      {floating ? <>
+        <button className="monitor-native-detail-button" aria-label="Phase details" onClick={()=>setEvidenceOpen(true)}>•••</button>
+        <div className="phase-overlay-summary">
+          <strong style={{color}}>{phaseLabel}</strong>
+          <small>{current.delta == null ? current.reason || 'Gathering baseline' : `HR ${signed(current.delta)} bpm vs rest`}</small>
+        </div>
+        <div className="phase-overlay-scores" aria-label="Evidence scores out of 100">
+          {[[physiologicalLoad?'Load':'Approach',current[stripField],'#fb7185'],[physiologicalLoad?'Sustained':'Plateau',current.plateau,'#ffd43b'],['Recovery',current.recovery,'#55e4ce']].map(([label,score,tint])=>
+            <div key={label}><span>{label}</span><meter aria-label={label} min="0" max="100" value={score??0} style={{visibility:score==null?'hidden':'visible','--score-color':tint}}/><b>{score==null?'—':Math.round(score)}</b></div>)}
+        </div>
+      </> : <>
       <button className="monitor-native-detail-button" aria-label="Phase details" onClick={()=>setEvidenceOpen(true)}>•••</button>
       <div className="monitor-native-phase-name" style={{color,fontSize:phaseFont}}>{phaseLabel}</div>
       <div className="monitor-native-phase-note">{current.delta==null?'Learning your baseline…':`HR ${signed(current.delta)} vs rest · ${current.slope>1?'rising':current.slope<-1?'falling':'steady'}`}</div>

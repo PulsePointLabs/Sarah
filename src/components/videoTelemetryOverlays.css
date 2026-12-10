@@ -17,3 +17,6 @@
 .video-telemetry-overlay[data-dragging=true]{transition:none;box-shadow:0 0 0 1px var(--overlay-accent)}
 .video-overlay-snap-grid{position:absolute;inset:0;pointer-events:none;z-index:0;background-image:linear-gradient(to right,#55e4ce22 1px,transparent 1px),linear-gradient(to bottom,#55e4ce22 1px,transparent 1px)}
 .video-overlay-empty{display:flex;justify-content:center;align-items:center;text-align:center;gap:8px;padding:12px;color:#8ca3b8}.video-overlay-empty strong{color:var(--overlay-accent)}
+
+.video-telemetry-overlay { user-select:none; -webkit-user-select:none; touch-action:none; }
+.video-telemetry-overlay :is(input,textarea,[contenteditable=true]) { user-select:text; -webkit-user-select:text; }

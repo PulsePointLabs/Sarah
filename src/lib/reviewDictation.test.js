@@ -17,3 +17,8 @@ test('decoded silence and tiny impulses cannot seed notes; quiet sustained speec
  assert.equal(reviewAudioHasSignal([quiet],rate),true);
  assert.equal(reviewAudioHasSignal([silent,quiet],rate),true);
 });
+
+test('review vocabulary preserves direction and literal engulfment',()=>{
+  assert.equal(smoothReviewDictation('glans appears to be less engulfed.'),'Glans appears to be less engorged.');
+  assert.equal(smoothReviewDictation('shaft was engulfed by the sleeve.'),'Shaft was engulfed by the sleeve.');
+});

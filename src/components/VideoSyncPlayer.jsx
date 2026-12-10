@@ -1475,6 +1475,7 @@ export default function VideoSyncPlayer({
     for (let i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]);
     const res = await base44.functions.invoke("whisperSTT", {
       audio_base64: btoa(bin),
+      prompt: "Clinical observation notes. Vocabulary includes glans, engorged, engorgement, tumescence, foreskin, scrotum, perineum and plantar flexion.",
       mime_type: mimeType,
       provider: readSttProviderPreference(),
     });
@@ -3162,7 +3163,7 @@ export default function VideoSyncPlayer({
             </div>
             {isListening&&<div role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
               <meter min="0" max="1" value={dictationLevel} aria-label="Microphone input level" className="h-3 w-20"/>
-              {dictationPhase==='requesting'?'Opening microphone…':'Listening · M stops · text updates as speech arrives'}
+              {dictationPhase==='requesting'?'Opening microphone…':'Listening · M stops · completed sentences appear as they settle'}
             </div>}
             <div className="rounded-lg border border-border bg-muted/25 px-3 py-2">
               <div className="flex items-center justify-between gap-2">

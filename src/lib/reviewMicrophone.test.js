@@ -10,9 +10,9 @@ function fixture(options={}){
 }
 test('flat or unavailable metering does not block speech; stop releases input immediately',async()=>{
   const f=fixture({createMeter:(_,level)=>{level(0);return ()=>{};}});await f.mic.start();
-  await new Promise(resolve=>setTimeout(resolve,12));assert.ok(f.texts.length>0);
+  await new Promise(resolve=>setTimeout(resolve,12));assert.deepEqual(f.texts,[]);
   const done=f.mic.stop();assert.equal(f.track.readyState,'ended');await done;
-  assert.equal(f.mic.phase,'idle');assert.equal(f.texts.at(-1),'Left toes more flexed.');
+  assert.equal(f.mic.phase,'idle');assert.deepEqual(f.texts,['Left toes more flexed.']);
 });
 test('cancel during permission prevents late stream ownership',async()=>{
   let resolvePermission;const f=fixture({getUserMedia:()=>new Promise(resolve=>{resolvePermission=resolve;})});
