@@ -6,10 +6,10 @@ export const VISUAL_AREAS=[
  {key:'right-foot',label:'Right foot',region:'Feet',color:'#38bdf8',aspects:['Position','Color','Angle']},
  {key:'left-toes',label:'Left toes',region:'Toes',color:'#6ee7b7',aspects:['Position','Color','Angle']},
  {key:'right-toes',label:'Right toes',region:'Toes',color:'#34d399',aspects:['Position','Color','Angle']},
- {key:'skin',label:'Skin patch',region:'Skin',color:'#fcd34d',aspects:['Appearance','Color']},
- {key:'other',label:'Other',region:'Other',color:'#fb923c',aspects:['Appearance','Position']},
+ {key:'skin',label:'Skin patch',region:'Skin',color:'#b7dc95',aspects:['Appearance','Color']},
+ {key:'other',label:'Other',region:'Other',color:'#c2cbd4',aspects:['Appearance','Position']},
  ...['Left hand','Right hand','Left thigh','Right thigh','Left knee','Right knee','Left lower leg','Right lower leg','Pelvis','Abdomen','Chest','Head','Shoulders','Left arm','Right arm','Hand 1','Hand 2'].map((label,i)=>({
-   key:label.toLowerCase().replaceAll(' ','-'),label,region:label,color:['#93c5fd','#60a5fa','#a3e635','#84cc16','#fda4af','#fb7185','#5eead4','#2dd4bf','#c084fc','#fde68a','#fdba74','#f5d0fe','#a5b4fc','#bae6fd','#818cf8','#67e8f9','#22d3ee'][i],aspects:['Position','Appearance','Color'],
+   key:label.toLowerCase().replaceAll(' ','-'),label,region:label,color:['#93c5fd','#60a5fa','#a3e635','#84cc16','#fda4af','#fb7185','#5eead4','#2dd4bf','#c084fc','#ffcf43','#ff718c','#f5d0fe','#a5b4fc','#bae6fd','#818cf8','#67e8f9','#22d3ee'][i],aspects:['Position','Appearance','Color'],
  })),
 ];
 const lowerBody=['left-foot','right-foot','left-toes','right-toes','left-lower-leg','right-lower-leg','left-knee','right-knee','left-thigh','right-thigh','pelvis'];

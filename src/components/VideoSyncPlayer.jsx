@@ -1717,8 +1717,13 @@ export default function VideoSyncPlayer({
     const annotationFeed = newVisualAnnotation?.camera?{...videoFeeds[newVisualAnnotation.camera.key],key:newVisualAnnotation.camera.key,timelineOffsetSeconds:newVisualAnnotation.camera.timelineOffsetSeconds}:{ ...(annotationDraftFeedRef.current || selectedAnnotationFeedRef.current) };
     try {
       setAutoTagError("");
-      const classification = await getEventClassification(cleanNote);
       const eventTime=annotationTime();
+      const markedTime=newVisualAnnotation?.frame?.requested_session_time_s??newVisualAnnotation?.frame?.session_time_s;
+      if(Number.isFinite(markedTime)&&Math.abs(markedTime-eventTime)>.04){
+        setAutoTagError('The note time differs from the marked frame. Restore the marked time or clear the marks to use the new time.');
+        return;
+      }
+      const classification = await getEventClassification(cleanNote);
       const categories = newCatsTouched ? newCats : classification.categories;
       const ev = {
         event_id: typeof globalThis.crypto?.randomUUID === "function"
@@ -1775,7 +1780,7 @@ export default function VideoSyncPlayer({
     setNewVisualAnnotation(null);
     annotationDraftFeedRef.current = { ...selectedAnnotationFeedRef.current };
     const video=videoRef.current,feed=annotationDraftFeedRef.current,camera={...annotationCameraFromFeed(feed),source_name:feed.fileName||feed.label||feed.key};
-    const shown=lastPresentedFrameRef.current,mediaTime=shown?.video===video&&(video.seeking||Math.abs(video.currentTime-shown.time)<.3)?shown.time:video?.currentTime;
+    const shown=lastPresentedFrameRef.current,mediaTime=shown?.video===video&&shown.src===video.currentSrc&&!video.seeking&&Math.abs(video.currentTime-shown.time)<.12?shown.time:video?.currentTime;
     pauseReviewVideo();
     const time=Number.isFinite(mediaTime)?mediaTime+(Number(camera.timelineOffsetSeconds)||0):playheadS;
     const shownTime=Math.round(time*1000)/1000,min=String(Math.floor(shownTime/60)),sec=String(Number((shownTime%60).toFixed(3)));
@@ -1826,13 +1831,29 @@ export default function VideoSyncPlayer({
     setVisualMarkupTarget(null);
   };
   const reviewVisualMarkup=async(annotation,reference,nextReference,observation)=>{
-    const evidence=await buildMarkedReviewEvidence(annotation,reference,nextReference);
+    const evidence=await buildMarkedReviewEvidence(annotation,null,null);
     const allowed=visualCameraAreas(annotation.camera);
     const permitted=[...new Set(annotation.shapes.filter(s=>s.type!=='scale').map(visualArea))].filter(a=>
       allowed.some(candidate=>candidate.key===a.key)||(allowed.some(candidate=>candidate.key==='left-hand')&&/^hand-[12]$/.test(a.key)));
     const reviewSchema={...MARKED_REVIEW_SCHEMA,properties:{...MARKED_REVIEW_SCHEMA.properties,findings:{type:'array',items:{...MARKED_REVIEW_SCHEMA.properties.findings.items,properties:{...MARKED_REVIEW_SCHEMA.properties.findings.items.properties,region:{type:'string',enum:[...new Set(permitted.map(a=>a.region))]}}}}}};
-    const result=await base44.integrations.Core.InvokeLLM({foreground:true,model:'claude_sonnet_4_6',temperature:0,max_tokens:2600,max_images:evidence.images.length,images:evidence.images,response_json_schema:reviewSchema,prompt:`${markedReviewPrompt(observation,annotation.camera)}\n${buildSarahPersonalityPrompt(readSarahPersonalitySettings(),{isTechnical:false})}\n${evidence.prompt}\nFINAL CHECK: Use only the shown frames and the user's stated context. ${visualCameraScope(annotation.camera)} Return findings only for visible marked areas. Show times as mm:ss. Plain English, short region findings, no repeated caveats.`});
-    return {summary:String(result?.summary||''),findings:Array.isArray(result?.findings)?result.findings.filter(f=>permitted.some(a=>f.area_key?a.key===f.area_key:a.region===f.region)):[]};
+    const result=await base44.integrations.Core.InvokeLLM({foreground:true,model:'claude_sonnet_4_6',temperature:0,max_tokens:2000,images:evidence.images,response_json_schema:reviewSchema,
+      prompt:`${markedReviewPrompt('',annotation.camera)}
+${evidence.prompt}
+${buildSarahPersonalityPrompt(readSarahPersonalitySettings(),{isTechnical:false})}\nCURRENT FRAME ONLY. Determine visible posture, shaft orientation, hand contact and support directly from CURRENT pixels before naming a state. Check whether flesh is held, resting, or obscured. Do not infer rigidity, support, arousal, or change from color, session time or a note. If unresolved, omit that claim. Set comparison and uncertainty to empty strings. Use one short observation per region, plain English.`});
+    const findings=(Array.isArray(result?.findings)?result.findings:[]).filter(f=>permitted.some(a=>f.area_key?a.key===f.area_key:a.region===f.region)).map(f=>({...f,comparison:'',status:'observed'}));
+    if((reference||nextReference)&&findings.length){
+      const paired=await buildMarkedReviewEvidence(annotation,reference,nextReference);
+      const comparison=await base44.integrations.Core.InvokeLLM({foreground:true,model:'claude_sonnet_4_6',temperature:0,max_tokens:1200,images:paired.images,response_json_schema:reviewSchema,
+        prompt:`${visualCameraScope(annotation.camera)}
+${paired.prompt}
+Current-frame observations: ${JSON.stringify(findings.map(({area_key,observation})=>({area_key,observation})))}. Local color checks: ${JSON.stringify(paired.colorEvidence)}. Make a color comparison only where distinct is true AND the same patch is visually identifiable. Compare only the same identifiable visible structure across labeled frames. For color, first check surrounding surfaces for a global lighting or exposure shift, then compare the same local patch. Omit unsupported differences, physiology, generic caveats and repetitions. Do not identify Hand 1 or Hand 2 across frames. Put only a concise, time-labeled difference in comparison. Use exact area_key. User context is not visual evidence: ${observation||''}`});
+      for(const f of findings){const match=comparison?.findings?.find(c=>c.area_key&&c.area_key===f.area_key);
+        if(match?.status==='changed'&&match.comparison){f.comparison=String(match.comparison);f.status='changed';}
+        else if(match?.status==='unchanged')f.status='unchanged';
+      }
+    }
+    return {summary:String(result?.summary||''),findings,frame_capture_id:annotation.frame.capture_id,frame_session_time_s:annotation.frame.session_time_s};
+
   };
   const captureMarkupCamera=async(key,time)=>{
     const feed=videoFeeds[key];if(!feed?.src)throw Error('Load this camera in Video Feeds before marking it.');
@@ -1846,7 +1867,7 @@ export default function VideoSyncPlayer({
     if(identity!==(feed.fingerprint||feed.localPath||feed.fileName))throw Error('The loaded video differs from this marked camera. Load the original video first.');
     return captureVisualSource(feed.src,annotation.camera,annotation.frame.session_time_s);
   };
-  const renderVisualMarkup=()=>visualMarkupTarget?<VisualEventMarkup key={visualMarkupTarget.event?.event_id||'new-event'} initial={visualMarkupTarget.initial} eventId={visualMarkupTarget.event?.event_id} events={events} observation={visualMarkupTarget.event?.note||latestNewNoteRef.current||''} cameras={VIDEO_FEED_SLOTS.map(slot=>({key:slot.key,label:({'composite':'Main / PiP','main':'Main close-up','lower_body':'Feet','lateral':'Lateral'})[slot.key],available:Boolean(videoFeeds[slot.key]?.src)}))} onCameraChange={captureMarkupCamera} onRecapture={recaptureVisualMarkup} onApply={applyVisualMarkup} onSuggest={params=>base44.integrations.Core.InvokeLLM(params)} onReview={reviewVisualMarkup} onClose={()=>setVisualMarkupTarget(null)}/>:null;
+  const renderVisualMarkup=()=>visualMarkupTarget?<VisualEventMarkup key={visualMarkupTarget.event?.event_id||'new-event'} initial={visualMarkupTarget.initial} eventId={visualMarkupTarget.event?.event_id} events={events} observation={visualMarkupTarget.event?visualMarkupTarget.event.note||'':latestNewNoteRef.current||''} cameras={VIDEO_FEED_SLOTS.map(slot=>({key:slot.key,label:({'composite':'Main / PiP','main':'Main close-up','lower_body':'Feet','lateral':'Lateral'})[slot.key],available:Boolean(videoFeeds[slot.key]?.src)}))} onCameraChange={captureMarkupCamera} onRecapture={recaptureVisualMarkup} onApply={applyVisualMarkup} onSuggest={params=>base44.integrations.Core.InvokeLLM(params)} onReview={reviewVisualMarkup} onClose={()=>setVisualMarkupTarget(null)}/>:null;
 
   const chartData = useMemo(() => timelineRows
     .map((r) => ({
@@ -2139,7 +2160,7 @@ export default function VideoSyncPlayer({
   }, [videoSrc, fullTelemetryView, cameraLayout, activeFeedKey]);
 
   // Track presented (rather than React timeupdate) timestamps for frozen notes.
-  useEffect(()=>{const video=videoRef.current;if(!video?.requestVideoFrameCallback)return;let id,active=true;const frame=(_,metadata)=>{if(!active)return;lastPresentedFrameRef.current={video,time:metadata.mediaTime};id=video.requestVideoFrameCallback(frame);};id=video.requestVideoFrameCallback(frame);return()=>{active=false;video.cancelVideoFrameCallback?.(id);if(lastPresentedFrameRef.current?.video===video)lastPresentedFrameRef.current=null;};},[videoSrc,fullTelemetryView,cameraLayout,activeFeedKey]);
+  useEffect(()=>{const video=videoRef.current;if(!video?.requestVideoFrameCallback)return;let id,active=true;const frame=(_,metadata)=>{if(!active)return;lastPresentedFrameRef.current={video,src:video.currentSrc,time:metadata.mediaTime};id=video.requestVideoFrameCallback(frame);};id=video.requestVideoFrameCallback(frame);return()=>{active=false;video.cancelVideoFrameCallback?.(id);if(lastPresentedFrameRef.current?.video===video)lastPresentedFrameRef.current=null;};},[videoSrc,fullTelemetryView,cameraLayout,activeFeedKey]);
 
   // Sync video → playhead
   const handleTimeUpdate = useCallback(() => {
@@ -3130,6 +3151,10 @@ export default function VideoSyncPlayer({
                 placeholder="sec" className="w-16 text-xs font-mono text-center bg-background border border-border rounded px-2 py-1.5" />
             </div>
             <button type="button" className="visual-event-open" onClick={()=>openVisualMarkup()}>{newVisualAnnotation?.shapes?.length?`Edit frame marks · ${newVisualAnnotation.camera.label} · ${newVisualAnnotation.shapes.length} marks`:'Highlight / measure this frame'}</button>
+            {newVisualAnnotation&&Math.abs((newVisualAnnotation.frame.requested_session_time_s??newVisualAnnotation.frame.session_time_s)-annotationTime())>.04&&<div>
+              <button type="button" onClick={()=>{const t=newVisualAnnotation.frame.requested_session_time_s??newVisualAnnotation.frame.session_time_s;setNewMin(String(Math.floor(t/60)));setNewSec(String(Number((t%60).toFixed(3))));}}>Restore marked time</button>
+              <button type="button" onClick={()=>setNewVisualAnnotation(null)}>Clear marks for new time</button>
+            </div>}
             {visualMarkupTarget&&!visualMarkupTarget.event&&renderVisualMarkup()}
             <CategorySelector
               selected={newCats}

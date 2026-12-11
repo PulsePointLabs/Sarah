@@ -1,8 +1,26 @@
-import {visualCameraScope,visualArea,visualAreaGroups,isVisualRegion} from './visualAnatomy.js';
+import {visualShapeBounds,visualCameraScope,visualArea,visualAreaGroups,isVisualRegion} from './visualAnatomy.js';
 import {loadVisualImage,visualClock,sameVisualCamera,visualAnnotationAIContext} from './visualEventAnnotation.js';
 import {VISUAL_REGIONS,visualCropBox} from './visualMarkupPresentation.js';
-export const VISUAL_REVIEW_VERSION=2;
+export const VISUAL_REVIEW_VERSION=3;
 const imagePayload=(canvas,filename)=>({filename,media_type:'image/jpeg',data:canvas.toDataURL('image/jpeg',.9).split(',')[1]});
+// A robust scene reference helps distinguish local shifts from exposure changes.
+function sceneColorShift(current,other,shapes,otherShapes){
+ const sample=source=>{
+   const c=document.createElement('canvas');c.width=32;c.height=24;
+   const ctx=c.getContext('2d');ctx.drawImage(source,0,0,32,24);
+   return ctx.getImageData(0,0,32,24).data;
+ };
+ const rects=[...shapes,...otherShapes].filter(s=>s.points?.length).map(visualShapeBounds);
+ const a=sample(current),b=sample(other),channels=[[],[],[]];
+ for(let i=0;i<32*24;i++){
+   const x=(i%32+.5)/32,y=(Math.floor(i/32)+.5)/24;
+   if(rects.some(r=>x>=r.left&&x<=r.right&&y>=r.top&&y<=r.bottom))continue;
+   for(let k=0;k<3;k++)channels[k].push(a[i*4+k]-b[i*4+k]);
+ }
+ if(channels[0].length<64)return null;
+ const median=values=>values.sort((a,b)=>a-b)[Math.floor(values.length/2)];
+ return channels.map(values=>{const delta=median(values);return {delta,scatter:median(values.map(v=>Math.abs(v-delta)))};});
+}
 export async function buildMarkedReviewEvidence(annotation,reference,nextReference){
  const frames=[{role:'CURRENT',annotation},...[reference,nextReference].filter((a,i,list)=>a&&sameVisualCamera(annotation.camera,a.camera)&&list.findIndex(b=>b?.event_id===a.event_id)===i).map(a=>({role:a.frame.session_time_s<annotation.frame.session_time_s?'EARLIER':'LATER',annotation:a}))];
  const images=[],sources=[];
@@ -23,7 +41,18 @@ export async function buildMarkedReviewEvidence(annotation,reference,nextReferen
   images.push(imagePayload(canvas,'timestamped-body-region-closeups.jpg'));
  }
  const guide=visualAnnotationAIContext(annotation).images[0];if(guide)images.push(guide);
- return {images,prompt:frames.map((item,i)=>`IMAGE ${i+1}: ${item.role} at ${visualClock(item.annotation.frame.session_time_s)}. ${visualAnnotationAIContext(item.annotation).prompt}`).join('\n')};
+ const colorEvidence=frames.slice(1).map((item,i)=>{
+   const scene=sceneColorShift(sources[0],sources[i+1],annotation.shapes,item.annotation.shapes);
+   const regions=annotation.shapes.filter(isVisualRegion).map(shape=>{
+     const prev=item.annotation.shapes.find(s=>isVisualRegion(s)&&s.area_key===shape.area_key);
+     const a=shape.metrics?.color,b=prev?.metrics?.color;
+     if(!scene||!a?.rgb||!b?.rgb||Math.min(a.sample_count,b.sample_count)<25||/^hand-[12]$/.test(shape.area_key))return null;
+     const distinct=a.rgb.some((v,k)=>Math.abs(v-b.rgb[k]-scene[k].delta)>Math.max(6,3*scene[k].scatter));
+     return {area_key:shape.area_key,distinct};
+   }).filter(Boolean);
+   return {time:visualClock(item.annotation.frame.session_time_s),regions};
+ });
+ return {images,colorEvidence,prompt:frames.map((item,i)=>`IMAGE ${i+1}: ${item.role} at ${visualClock(item.annotation.frame.session_time_s)}. ${visualAnnotationAIContext({...item.annotation,review_context:null,reference:null,comparisons:[],neighbor_comparisons:[]}).prompt}`).join('\n')};
 }
 export const MARKED_REVIEW_SCHEMA={type:'object',properties:{summary:{type:'string'},findings:{type:'array',items:{type:'object',properties:{region:{type:'string',enum:VISUAL_REGIONS},area_key:{type:'string'},label:{type:'string'},status:{type:'string',enum:['changed','unchanged','unclear']},observation:{type:'string'},comparison:{type:'string'},uncertainty:{type:'string'}},required:['region','label','status','observation','comparison','uncertainty']}}},required:['summary','findings']};
 export function markedReviewPrompt(context='',camera){

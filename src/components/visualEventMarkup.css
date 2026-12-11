@@ -57,3 +57,16 @@
 .visual-markup-editor [hidden] { display:none!important; }
 .visual-markup-editor footer>div { margin-left:auto; display:flex; flex-wrap:wrap; justify-content:flex-end; gap:5px; }
 .visual-markup-editor footer button:last-child { background:#145a4b; border-color:#47967f; }
+
+.visual-markup-list button:first-child {display:flex;gap:8px;align-items:center;text-align:left}
+.visual-markup-list button svg {width:66px;height:48px;background:#070e13}
+.visual-markup-list button small {display:block;color:#bacad4}
+.visual-markup-editor .baseline-check {display:flex;flex-direction:row;align-items:center;gap:8px}
+.visual-markup-editor .baseline-check input {width:auto}
+.finding-photo {display:block;width:100%;padding:0!important;background:#060d12!important}
+.finding-photo svg {width:100%;height:clamp(110px,22vh,230px)}
+.visual-finding-group article p {color:#e1eaf0!important;font:inherit!important}
+.finding-frame {width:96vw;max-width:96vw;background:#101a22;color:white;padding:12px}
+.finding-frame header,.finding-frame-body {display:flex;align-items:center;gap:10px}
+.finding-frame-body svg {flex:1;min-width:0;height:75vh}
+.finding-frame nav {display:grid;gap:4px;max-height:65vh;overflow:auto}
