@@ -1,7 +1,7 @@
 export const BUILD_INFO = {
   "appName": "Sarah",
-  "version": "0.1.331",
-  "commit": "9f98780",
-  "commitMessage": "Clarify phase evidence, support hold-to-move overlays and stabilize review dictation",
-  "builtAt": "2026-12-10T03:32:06.920Z"
+  "version": "0.1.332",
+  "commit": "a032861",
+  "commitMessage": "Add camera-aware landmark suggestions and streamline visual annotation review",
+  "builtAt": "2026-12-10T06:04:10.486Z"
 };
