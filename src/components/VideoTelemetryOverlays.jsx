@@ -182,6 +182,7 @@ function FloatingTelemetry({ id, label, children, controller }) {
     onPointerDown={event => {
       if (!event.currentTarget.contains(event.target) || event.button !== 0 ||
           event.target.closest('button,a,input,select,textarea,summary,[contenteditable=true],[role=slider]')) return;
+      event.preventDefault();
       event.currentTarget.focus({preventScroll:true});
       controller.setActiveId(id);
       if(event.pointerType==='touch'){pointers.current.set(event.pointerId,{x:event.clientX,y:event.clientY});if(pointers.current.size===2){start(event,'move');return;}}

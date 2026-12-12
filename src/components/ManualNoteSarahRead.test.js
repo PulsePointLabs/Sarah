@@ -38,8 +38,8 @@ test('feet report is displayed inline like main, without a verdict or hidden dro
 
 test('camera without a saved review exposes an explicit review action', () => {
   const html = render({ cameraLabel: 'Feet', onReview() {} });
-  assert.match(html, /No saved review for this note on the selected camera/);
-  assert.match(html, /Review this camera/);
+  assert.doesNotMatch(html, /No saved review/);
+  assert.match(html, /Review ±5s/);
 });
 
 test('reused findings are visible as prior evidence rather than a fresh note assessment', () => {

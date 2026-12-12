@@ -179,6 +179,8 @@ export function apiUrl(path = "") {
 
 export function serverUrl(path = "") {
   if (!path) return "";
+  // A saved desktop loopback address points to the phone itself in the APK.
+  path = path.replace(/^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?(\/uploads\/.*)$/i, "$1");
   if (/^(https?:|data:|blob:|capacitor:)/i.test(path)) return path;
   const normalizedPath = path.startsWith("/") ? path : `/${path}`;
 

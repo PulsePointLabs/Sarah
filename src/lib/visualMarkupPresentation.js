@@ -38,7 +38,7 @@ export function visualNeighbors(events,eventId,time,cameraMatches){
 export function visualCropBox(shape,width,height){
   if(!shape?.points?.length)return null;
   const xs=shape.points.map(p=>p.x),ys=shape.points.map(p=>p.y),left=Math.min(...xs),right=Math.max(...xs),top=Math.min(...ys),bottom=Math.max(...ys);
-  const px=Math.max(.035,(right-left)*.15),py=Math.max(.035,(bottom-top)*.15),x=Math.max(0,left-px),y=Math.max(0,top-py);
+  const px=Math.max(.006,(right-left)*.045),py=Math.max(.006,(bottom-top)*.045),x=Math.max(0,left-px),y=Math.max(0,top-py);
   return {x:x*width,y:y*height,width:(Math.min(1,right+px)-x)*width,height:(Math.min(1,bottom+py)-y)*height};
 }
 export function retainLegacyVisualReview(review,initial,draft,referenceId,reference){
@@ -61,6 +61,11 @@ export const VISUAL_ASPECTS={
 export function formatVisualProse(value){
  return String(value||'').replace(/\b(\d+(?:\.\d+)?)\s*(?:seconds?|secs?|s)\b/gi,(_,s)=>{const n=Math.max(0,Math.round(Number(s)));return `${Math.floor(n/60)}:${String(n%60).padStart(2,'0')}`;});
 }
+// Keep older reports readable without modifying the stored observations.
+export function visibleFindingText(value) {
+  const sentences = formatVisualProse(value).replace(/\s+with no (?:prior|earlier|comparison) frame available\b/gi,'').split(/(?<=[.!?])\s+(?=[A-Z0-9])/);
+  return sentences.filter(sentence => !/\b(?:RGB|HSV|white.balance|sampled color distance|global exposure|lighting variation|image.plane)\b|L\*|\bno (?:prior|earlier|comparison|baseline) (?:\w+ )?frames?\b|\bno frames? (?:was |were )?(?:supplied|provided)|\bblood.flow measurement/i.test(sentence)).join(' ').trim();
+}
 export function moveVisualShape(shape,dx,dy){
  const xs=shape.points.map(p=>p.x),ys=shape.points.map(p=>p.y);
  dx=Math.max(-Math.min(...xs),Math.min(1-Math.max(...xs),dx));dy=Math.max(-Math.min(...ys),Math.min(1-Math.max(...ys),dy));
@@ -70,6 +75,14 @@ export function hitVisualShape(shapes,p,width,height,tolerance=10){
  const distance=(p,a,b)=>{const x=p.x*width,y=p.y*height,ax=a.x*width,ay=a.y*height,bx=b.x*width,by=b.y*height;const d=(bx-ax)**2+(by-ay)**2,t=d?Math.max(0,Math.min(1,((x-ax)*(bx-ax)+(y-ay)*(by-ay))/d)):0;return Math.hypot(x-ax-t*(bx-ax),y-ay-t*(by-ay));};
  return [...shapes].reverse().find(shape=>{
   if(['ellipse','rectangle','color'].includes(shape.type)&&shape.points.length===2){const[a,b]=shape.points,l=Math.min(a.x,b.x),r=Math.max(a.x,b.x),t=Math.min(a.y,b.y),bt=Math.max(a.y,b.y);return p.x>=l-tolerance/width&&p.x<=r+tolerance/width&&p.y>=t-tolerance/height&&p.y<=bt+tolerance/height;}
+  if(shape.type==='highlight'&&shape.role==='region'&&shape.points.length>=3){
+    let inside=false;
+    for(let i=0,j=shape.points.length-1;i<shape.points.length;j=i++){
+      const a=shape.points[i],b=shape.points[j];
+      if((a.y>p.y)!==(b.y>p.y)&&p.x<(b.x-a.x)*(p.y-a.y)/(b.y-a.y)+a.x)inside=!inside;
+    }
+    if(inside)return true;
+  }
   return shape.points.some((a,i)=>i&&distance(p,shape.points[i-1],a)<=tolerance);
  })||null;
 }

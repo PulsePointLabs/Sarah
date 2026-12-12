@@ -61,7 +61,7 @@ export function findManualAnnotationReview(reviews = [], event = {}, video = {})
 }
 
 export function savedAnnotationReview(reviews = [], event = {}) {
-  const matching = reviews.filter((review) => event.event_id
+  const matching = reviews.filter((review) => event.event_id && review.event_id
     ? String(review.event_id || '') === String(event.event_id)
     : Math.abs(Number(review.note_time_s) - Number(event.time_s)) <= 0.6
       && String(review.manual_note || '').trim() === String(event.note || '').trim());

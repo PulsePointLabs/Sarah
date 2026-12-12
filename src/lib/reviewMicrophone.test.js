@@ -37,3 +37,20 @@ test('unsupported decoding falls through and final notes are capitalized and pun
  const f=fixture({inspectAudio:async()=>null,transcribe:async()=> 'left toes flexed'});await f.mic.start();await f.mic.stop();
  assert.equal(f.texts.at(-1),'Left toes flexed.');
 });
+
+test('busy speech service retries the same final audio without changing providers or duplicating text',async()=>{
+  const requests=[];
+  const f=fixture({previewMs:10000,inspectAudio:async()=>true,transcribe:async blob=>{
+    requests.push(blob);if(requests.length===1)throw Error('Rate limit. Please try again in 0s.');
+    return 'left toes flexed';
+  }});
+  await f.mic.start();await f.mic.stop();
+  assert.equal(requests.length,2);assert.equal(requests[0],requests[1]);
+  assert.deepEqual(f.texts,['Left toes flexed.']);
+});
+test('failed final recording can be retried without reopening the microphone',async()=>{
+  let calls=0;
+  const f=fixture({previewMs:10000,transcribe:async()=>{if(!calls++)throw Error('Rate limit. Please try again in 60s.');return 'Still recording';}});
+  await f.mic.start();await f.mic.stop();assert.ok(f.mic.canRetry);await f.mic.retry();
+  assert.deepEqual(f.texts,['Still recording.']);assert.equal(f.track.readyState,'ended');assert.equal(f.mic.canRetry,false);
+});

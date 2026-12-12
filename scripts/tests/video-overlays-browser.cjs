@@ -27,8 +27,10 @@ let pw;try{pw=require('playwright');}catch{pw=require(path.join(os.homedir(),'.c
   const moved=await overlay.boundingBox();assert.ok(moved.y-before.y>270);
   await drag(page.getByLabel('Resize HR trend overlay'),100,80);
   const resized=await overlay.boundingBox();assert.ok(resized.width-moved.width>90);assert.ok(resized.height-moved.height>70);
-  await overlay.focus(); await page.keyboard.press('+');
-  assert.equal(await overlay.locator('.video-overlay-content').evaluate(e=>getComputedStyle(e).opacity),'0.85');
+  const alpha=()=>overlay.evaluate(e=>Number(e.style.getPropertyValue('--monitor-panel-alpha')));
+  const priorAlpha=await alpha();await overlay.focus(); await page.keyboard.press('+');
+  assert.ok(await alpha()>priorAlpha,'keyboard increases panel opacity');
+  assert.equal(await overlay.locator('.video-overlay-content').evaluate(e=>getComputedStyle(e).opacity),'1','readings remain legible');
   const chart=overlay.locator('.monitor-trend-chart');const chartBox=await chart.boundingBox();
   await page.mouse.click(chartBox.x+chartBox.width*.65,chartBox.y+chartBox.height*.5);
   await page.waitForTimeout(300);

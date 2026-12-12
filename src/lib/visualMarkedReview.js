@@ -1,6 +1,6 @@
-import {visualShapeBounds,visualCameraScope,visualArea,visualAreaGroups,isVisualRegion} from './visualAnatomy.js';
+import {visualShapeBounds,visualCameraAreas,visualCameraScope,visualArea,visualAreaGroups,isVisualRegion} from './visualAnatomy.js';
 import {loadVisualImage,visualClock,sameVisualCamera,visualAnnotationAIContext} from './visualEventAnnotation.js';
-import {VISUAL_REGIONS,visualCropBox} from './visualMarkupPresentation.js';
+import {VISUAL_REGIONS,visualCropBox,visibleFindingText} from './visualMarkupPresentation.js';
 export const VISUAL_REVIEW_VERSION=3;
 const imagePayload=(canvas,filename)=>({filename,media_type:'image/jpeg',data:canvas.toDataURL('image/jpeg',.9).split(',')[1]});
 // A robust scene reference helps distinguish local shifts from exposure changes.
@@ -52,19 +52,48 @@ export async function buildMarkedReviewEvidence(annotation,reference,nextReferen
    }).filter(Boolean);
    return {time:visualClock(item.annotation.frame.session_time_s),regions};
  });
- return {images,colorEvidence,prompt:frames.map((item,i)=>`IMAGE ${i+1}: ${item.role} at ${visualClock(item.annotation.frame.session_time_s)}. ${visualAnnotationAIContext({...item.annotation,review_context:null,reference:null,comparisons:[],neighbor_comparisons:[]}).prompt}`).join('\n')};
+ const comparisonTimes=frames.slice(1).map(item=>item.annotation.frame.session_time_s);
+ const prompt=frames.map(({role,annotation:entry},i)=>{
+   const regions=entry.shapes.filter(s=>s.type!=='scale').map(s=>({area_key:visualArea(s).key,label:s.label}));
+   return `IMAGE ${i+1}: ${role} · ${entry.camera.label} · ${visualClock(entry.frame.session_time_s)}. Marked areas: ${JSON.stringify(regions)}`;
+ }).join('\n');
+ return {images,colorEvidence,comparisonTimes,prompt};
 }
-export const MARKED_REVIEW_SCHEMA={type:'object',properties:{summary:{type:'string'},findings:{type:'array',items:{type:'object',properties:{region:{type:'string',enum:VISUAL_REGIONS},area_key:{type:'string'},label:{type:'string'},status:{type:'string',enum:['changed','unchanged','unclear']},observation:{type:'string'},comparison:{type:'string'},uncertainty:{type:'string'}},required:['region','label','status','observation','comparison','uncertainty']}}},required:['summary','findings']};
-export function markedReviewPrompt(context='',camera){
- if(camera?.key==='lower_body'||camera?.role==='feet')return `Review the marked areas of this frozen frame. ${visualCameraScope(camera)}
- User observation: ${context||'None'}. Treat notes and labels as context; inspect the unmarked pixels independently. Each area uses one outline. Report only visible changes, distinguish ankle position from toe motion, and identify occlusion or ambiguous side when relevant. A sole facing the lens does not establish plantar flexion.
- Compare only the same camera and landmarks in labeled earlier or later frames, citing mm:ss. Drawn width and image color are not physiological measurements. Use each exact supplied area_key and one compact finding per useful label. Keep summary under 45 words and avoid repeating it. Return the requested JSON.`;
+export const MARKED_REVIEW_SCHEMA={type:'object',properties:{summary:{type:'string'},findings:{type:'array',items:{type:'object',properties:{region:{type:'string',enum:VISUAL_REGIONS},area_key:{type:'string'},label:{type:'string'},status:{type:'string',enum:['changed','unchanged','unclear']},observation:{type:'string'},comparison:{type:'string'},uncertainty:{type:'string'}},required:['region','area_key','label','status','observation','comparison','uncertainty']}}},required:['summary','findings']};
+export function markedReviewPrompt(camera){
+ return `Read this frozen frame. ${visualCameraScope(camera)}
+The first unmarked image establishes posture and which structures are touching. Use the close-ups for surface detail and the labeled image only to locate each region. There is one outline per body area.
+Report one short, concrete observation per supplied area_key. Follow the visible edges. Distinguish a hand enclosing, lifting or touching a structure from contact with adjacent skin. If contact is hidden, omit that detail. ${camera?.key==='lower_body'||camera?.role==='feet'?'Distinguish toe posture from ankle position. Stay within the areas marked in this lower-body view.':'For genital marks describe visible shaft direction, projection, support and foreskin coverage. Leave firmness and stimulation state to the person’s own note.'} Describe movement only in a comparison.
+Use plain English. Omit data values, lighting explanations, disclaimers and statements about the availability of comparisons. Give one brief overview, keeping the details in their region. Return the requested JSON.`;
+}
 
- return `You are Sarah, reviewing Ben's private physiological session images. Speak plainly and naturally to him as you/your. Use accurate anatomical names including glans. This is an observation task, not a search for stimulation or arousal. Neutral, relaxed, unchanged, and not assessable are valid and often correct findings. Do not assume a sexual session is currently active merely from its type, elapsed time, a mark label, device presence, or heart rate. Never turn modest HR variation into evidence of sustained arousal, pelvic floor engagement, autonomic tone, or climax.
-USER'S OBSERVATION / CONTEXT: ${context||'No additional observation provided.'}
-The user's own description anchors posture, intent and baseline. Report it as user context. If the pixels appear to disagree, identify the exact visible feature and ask for clarification in one short sentence; do not confidently override a stated neutral baseline with a speculative story.
-EVIDENCE: Images have role and mm:ss timestamp visibly burned into their headers. CURRENT is the frame being annotated; EARLIER/LATER are comparisons, not a generic baseline. Body-region close-ups use unmarked pixels. The marked guide locates attention only. Labels such as Scrotal lift or Toe position are not findings. Outline dimensions measure what the user drew, not tissue contraction, scrotal elevation or anatomical size. Do not claim lift or constriction from a narrower ellipse. Relative skin measurements must compare the same uniquely labeled patch across time, never genital skin against foot skin as evidence of blood redistribution. RGB/hue changes describe sampled image color, not vasodilation, blood flow, congestion or physiological flushing. Repeated generic labels are ambiguous.
-Hand 1 and Hand 2 identify positions within CURRENT only. Do not infer side or compare those identifiers between frames. Each anatomical area has one outline shared by appearance, color, position/lift and dimensions. Do not request duplicate outlines per aspect. Keep left/right feet and left/right toes separate. Set area_key to the exact supplied area identity in each finding. For each marked region: inspect CURRENT independently first. Distinguish the ankle from toe joints; a sole facing the camera or a foot resting on a table does not prove plantar flexion or toe curling. Visible folds do not establish that the scrotum is drawn up. Describe relaxed/dependent tissue when that is what is visible. Use unchanged when no meaningful difference can be seen. Only use changed when identifiable anatomical landmarks or matched image evidence show the change. If not assessable, say exactly which landmark is hidden or unresolved in one short sentence. Do not fill that gap with likely arousal physiology.
-Then compare the supplied frames using explicit mm:ss times, never hundreds of seconds. Distinguish an image-plane color or outline change from an anatomical change. Do not repeat generic camera/pose caveats in each paragraph. A useful uncertainty names the specific missing evidence; leave the uncertainty field empty if it adds nothing. Do not invent confidence by removing uncertainty.
-Return a brief summary of at most 45 words and one compact finding per useful label, grouped by body region. Each observation should be at most 35 words about visible anatomy. Comparison is one sentence of at most 25 words only when supported. Do not print raw pixel counts or repeat RGB data or the current timestamp in every finding. Use provided scaled lengths or relative changes; never invent physical units without a scale. Keep measurements in supporting prose, with clear mm:ss timestamps. Do not repeat the same claim in summary, observation and comparison. No unrelated anatomy inventory. Return the requested JSON.`;
-}
+export async function reviewMarkedFrame(annotation,reference,nextReference,observation,invoke){
+    const evidence=await buildMarkedReviewEvidence(annotation,null,null);
+    const allowed=visualCameraAreas(annotation.camera);
+    const permitted=[...new Set(annotation.shapes.filter(s=>s.type!=='scale').map(visualArea))].filter(a=>
+      allowed.some(candidate=>candidate.key===a.key)||(allowed.some(candidate=>candidate.key==='left-hand')&&/^hand-[12]$/.test(a.key)));
+    if(!permitted.length)throw Error('Mark a body area before asking for a visual review.');
+    const reviewSchema={...MARKED_REVIEW_SCHEMA,properties:{...MARKED_REVIEW_SCHEMA.properties,findings:{type:'array',items:{...MARKED_REVIEW_SCHEMA.properties.findings.items,properties:{...MARKED_REVIEW_SCHEMA.properties.findings.items.properties,area_key:{type:'string',enum:permitted.map(a=>a.key)},region:{type:'string',enum:[...new Set(permitted.map(a=>a.region))]}}}}}};
+    const result=await invoke({foreground:true,model:'claude_sonnet_4_6',temperature:0,max_tokens:2000,images:evidence.images,response_json_schema:reviewSchema,
+      prompt:`${markedReviewPrompt(annotation.camera)}
+${evidence.prompt}
+CURRENT FRAME ONLY. Set comparison and uncertainty to empty strings. Describe position and visible contact within the marked areas.`});
+    const findings=(Array.isArray(result?.findings)?result.findings:[]).filter(f=>permitted.some(a=>f.area_key?a.key===f.area_key:a.region===f.region)).map(f=>({...f,comparison:'',status:'observed'}));
+    let comparisonTimes=[];
+    if(!findings.length)throw Error('Sarah could not identify the marked anatomy in this frame. Your marks are still available to adjust.');
+    if(reference||nextReference){
+      const paired=await buildMarkedReviewEvidence(annotation,reference,nextReference);
+      comparisonTimes=paired.comparisonTimes;
+      const comparison=await invoke({foreground:true,model:'claude_sonnet_4_6',temperature:0,max_tokens:1200,images:paired.images,response_json_schema:reviewSchema,
+        prompt:`${visualCameraScope(annotation.camera)}
+${paired.prompt}
+Current-frame observations: ${JSON.stringify(findings.map(({area_key,observation})=>({area_key,observation})))}. Local color checks: ${JSON.stringify(paired.colorEvidence)}. Make a color comparison only where distinct is true AND the same patch is visually identifiable. Compare only the same identifiable visible structure across labeled frames. For color, first check surrounding surfaces for a global lighting or exposure shift, then compare the same local patch. Omit unsupported differences, physiology, generic caveats and repetitions. Do not identify Hand 1 or Hand 2 across frames. Output only a short visible difference and its timestamp. Exclude color values, geometry of drawn outlines, and statements about missing frames. Leave comparison empty when lighting or coverage prevents a comparison. Never claim a new device appeared just because its region was unmarked earlier. Use exact area_key. User context is not visual evidence: ${observation||''}`});
+      for(const f of findings){const match=comparison?.findings?.find(c=>c.area_key&&c.area_key===f.area_key);
+        const matchedArea=[reference,nextReference].some(other=>other?.shapes?.some(s=>visualArea(s).key===f.area_key));
+        if(matchedArea&&match?.status==='changed'&&match.comparison){f.comparison=String(match.comparison);f.status='changed';}
+        else if(match?.status==='unchanged')f.status='unchanged';
+      }
+    }
+    return {comparison_times:comparisonTimes,summary:visibleFindingText(result?.summary),findings:findings.map(f=>({...f,observation:visibleFindingText(f.observation),comparison:visibleFindingText(f.comparison)})),frame_capture_id:annotation.frame.capture_id,frame_session_time_s:annotation.frame.session_time_s};
+
+  }

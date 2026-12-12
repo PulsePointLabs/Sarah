@@ -170,6 +170,7 @@ export async function captureVisualFrame(video,camera,sessionTimeS,allowSampling
 export function drawVisualShapes(context,annotation,{labels=true,selectedId=null,editBounds=false}={}) {
   const {width,height}=annotation.frame,weight=Math.max(2,width/450);
   context.lineWidth=weight;context.lineJoin='round';context.lineCap='round';
+  const occupiedLabels=[];
   for(const [index,shape]of annotation.shapes.entries()){
     const points=shape.points.map(p=>({x:p.x*width,y:p.y*height}));if(!points.length)continue;
     context.strokeStyle=shape.color||'#22d3ee';context.fillStyle=context.strokeStyle;context.beginPath();
@@ -180,7 +181,24 @@ export function drawVisualShapes(context,annotation,{labels=true,selectedId=null
     if(shape.type==='highlight'){if(isVisualRegion(shape)){context.closePath();context.globalAlpha=.12;context.fill();context.globalAlpha=1;}else{context.lineWidth=weight*6;context.globalAlpha=.4;}}context.stroke();context.lineWidth=weight;context.globalAlpha=1;
     if(['distance','angle','scale'].includes(shape.type))for(const p of points){context.beginPath();context.arc(p.x,p.y,weight*2,0,Math.PI*2);context.fill();}
     if(shape.id===selectedId||editBounds){const xs=points.map(p=>p.x),ys=points.map(p=>p.y);context.save();context.setLineDash([6,4]);context.strokeStyle='#fff';context.lineWidth=2;context.strokeRect(Math.min(...xs)-6,Math.min(...ys)-6,Math.max(...xs)-Math.min(...xs)+12,Math.max(...ys)-Math.min(...ys)+12);if(editBounds){const b=visualShapeBounds(shape),x=b.right*width,y=b.bottom*height;context.setLineDash([]);context.fillStyle='#ffffff';context.fillRect(x-5,y-5,10,10);context.strokeStyle=shape.color;context.strokeRect(x-5,y-5,10,10);}context.restore();}
-    if(labels){context.font=`bold ${Math.max(16,width/65)}px sans-serif`;const text=`${index+1}. ${shape.label}`,x=Math.min(width-context.measureText(text).width-6,Math.max(4,points[0].x)),y=Math.max(23,points[0].y-8);context.fillStyle='#000c';context.fillRect(x-3,y-19,context.measureText(text).width+6,24);context.fillStyle=shape.color||'#22d3ee';context.fillText(text,x,y);}
+    if(labels){
+      const font=Math.max(16,width/65),line=Math.ceil(font*1.35);
+      context.font=`bold ${font}px sans-serif`;
+      const text=`${index+1}. ${shape.label}`,labelWidth=context.measureText(text).width+8;
+      const x=Math.max(0,Math.min(width-labelWidth,points[0].x));
+      const anchor=Math.max(0,Math.min(height-line,points[0].y-line-4));
+      let top=anchor;
+      for(let step=0;step<=2*Math.ceil(height/line);step++){
+        const candidate=anchor+(step%2?1:-1)*Math.ceil(step/2)*line;
+        if(candidate<0||candidate+line>height)continue;
+        if(!occupiedLabels.some(b=>x<b.x+b.w&&x+labelWidth>b.x&&candidate<b.y+line&&candidate+line>b.y)){
+          top=candidate;break;
+        }
+      }
+      occupiedLabels.push({x,y:top,w:labelWidth});
+      context.fillStyle='#000d';context.fillRect(x,top,labelWidth,line);
+      context.fillStyle=shape.color||'#22d3ee';context.fillText(text,x+4,top+font);
+    }
   }
 }
 

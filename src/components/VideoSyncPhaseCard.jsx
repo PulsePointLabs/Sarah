@@ -39,9 +39,10 @@ export default function VideoSyncPhaseCard({ timelineRows, session, playheadS, x
         <button className="monitor-native-detail-button" aria-label="Phase details" onClick={()=>setEvidenceOpen(true)}>•••</button>
         <div className="phase-overlay-summary">
           <strong style={{color}}>{phaseLabel}</strong>
-          <small>{current.delta == null ? current.reason || 'Gathering baseline' : `HR ${signed(current.delta)} bpm vs rest`}</small>
+          <small>{current.delta == null ? current.reason || 'Gathering baseline' : `HR ${signed(current.delta)} bpm vs rest${Number.isFinite(current.slope) ? (current.slope>1?' · rising':current.slope< -1?' · falling':' · steady') : ''}`}</small>
         </div>
         <div className="phase-overlay-scores" aria-label="Evidence scores out of 100">
+          <small>Signal strength · 0–100</small>
           {[[physiologicalLoad?'Load':'Approach',current[stripField],'#fb7185'],[physiologicalLoad?'Sustained':'Plateau',current.plateau,'#ffd43b'],['Recovery',current.recovery,'#55e4ce']].map(([label,score,tint])=>
             <div key={label}><span>{label}</span><meter aria-label={label} min="0" max="100" value={score??0} style={{visibility:score==null?'hidden':'visible','--score-color':tint}}/><b>{score==null?'—':Math.round(score)}</b></div>)}
         </div>

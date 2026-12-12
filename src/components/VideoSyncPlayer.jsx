@@ -1,9 +1,8 @@
 import ReviewEpisodeStatus from './ReviewEpisodeStatus.jsx';
-import {visualCameraAreas,visualCameraScope,visualArea} from '../lib/visualAnatomy.js';
-import {buildMarkedReviewEvidence,markedReviewPrompt,MARKED_REVIEW_SCHEMA} from '../lib/visualMarkedReview.js';
+import {visibleFindingText} from '../lib/visualMarkupPresentation.js';
+import {reviewMarkedFrame} from '../lib/visualMarkedReview.js';
 import {useReviewDisplayBack} from '../hooks/useReviewDisplayBack.js';
 import {createVideoPlaybackBuffer} from '../lib/videoPlaybackBuffer.js';
-import {buildSarahPersonalityPrompt,readSarahPersonalitySettings} from '../utils/sarahPersonality.js';
 import {createReviewMicrophone,reviewMicrophoneMeter} from '../lib/reviewMicrophone.js';
 import VideoReviewDisplayControls from './VideoReviewDisplayControls.jsx';
 import VideoEventContextCard from "./VideoEventContextCard.jsx";
@@ -59,7 +58,7 @@ import MotionPlaybackReadout from "./MotionPlaybackReadout";
 import VideoSyncPhysiologySidebar from "./VideoSyncPhysiologySidebar";
 import { getMotionEvidenceSummary } from "@/utils/sessionMotionEvidence";
 import { smoothReviewDictation, mergeReviewDictation } from "../lib/reviewDictation.js";
-import { isSarahNativeShell } from "@/lib/mobileApiBase";
+import { isSarahNativeShell, serverUrl } from "@/lib/mobileApiBase";
 import { readSttProviderPreference } from "@/lib/sttSettings";
 import { bloodPressureReadingsFromSession, pulseOxReadingsFromSession } from "@/lib/sessionContext";
 import { normalizeTimedReadings } from "@/lib/telemetryTheater";
@@ -79,7 +78,7 @@ function getCategoryMeta(value) {
 }
 
 function fmtMmSs(totalSeconds) {
-  const v = Math.round(Number(totalSeconds));
+  const v = Math.floor(Math.max(0, Number(totalSeconds) || 0));
   const m = Math.floor(v / 60);
   const s = v % 60;
   return `${m}:${s.toString().padStart(2, "0")}`;
@@ -377,10 +376,15 @@ function AnnotationTagPill({ value }) {
   );
 }
 
-function ManualNoteSarahRead({ review, pending = false, compact = false, cameraLabel, onReview }) {
-  if (!review && !pending && !onReview) return null;
+function ManualNoteSarahRead({ review, markedReview, pending = false, compact = false, cameraLabel, onReview }) {
+  if (!review && !pending && markedReview) return compact && markedReview.summary
+    ? <p className="mt-1 text-[11px] text-foreground/80">{visibleFindingText(markedReview.summary)}</p> : null;
+  if (!review && !pending) return !compact && onReview
+    ? <button type="button" onClick={event=>{event.stopPropagation();onReview();}} className="ml-2 text-[11px] text-primary underline">Review ±5s</button>
+    : null;
   const { summary, findings } = manualAnnotationReport(review || {});
-  const visibleFindings = findings.slice(0, compact ? 2 : 3);
+  if (compact) return <p className="mt-1 text-[11px] text-foreground/80">{pending ? 'Reviewing ±5s…' : summary || formatManualAnnotationReviewText(findings[0]?.observation || '')}</p>;
+  const visibleFindings = summary ? findings.filter(f=>f.evidence_status==='candidate'||f.confidence==='low').slice(0,2) : findings.slice(0,3);
   return (
     <div onClick={(event) => event.stopPropagation()} className="mt-2 rounded-md border border-primary/20 bg-primary/[0.06] px-2.5 py-2 text-left">
       <div className="flex items-center gap-1.5 text-[9px] font-semibold uppercase tracking-wider text-primary">
@@ -490,6 +494,13 @@ function SnapshotChangeBadge({ change }) {
   );
 }
 
+function CheckpointImage({src, alt, className}) {
+  const [failed,setFailed]=useState('');
+  const url=serverUrl(src);
+  return url && failed !== url ? <img src={url} alt={alt} className={className} onError={()=>setFailed(url)} />
+    : <span className="p-2 text-xs text-white/70">Open video at this time</span>;
+}
+
 function VisualSnapshotCard({ snapshot, priorSnapshot, onSeek, onCompare }) {
   const nearest = snapshot?.telemetry?.nearest || {};
   const isFeetLane = snapshotCameraKey(snapshot) === "lower_body";
@@ -516,12 +527,12 @@ function VisualSnapshotCard({ snapshot, priorSnapshot, onSeek, onCompare }) {
       [footAuditLabel(foot.side, "knee"), readableAuditState(foot.knee)],
       [footAuditLabel(foot.side, "oscillation"), readableAuditState(foot.oscillation, { hideDefault: true })],
     ]),
-  ].filter(([, value]) => value);
+  ].filter((entry,index,all) => entry[1] && all.findIndex(([label,value])=>label===entry[0]&&value===entry[1])===index);
   return (
     <article className={`grid gap-3 rounded-xl border p-3 sm:grid-cols-[160px_1fr] ${snapshot.possible_near_climax ? "border-rose-400/50 bg-rose-500/[0.06]" : "border-border bg-muted/15"}`}>
       <button type="button" onClick={onSeek} className="group relative aspect-video self-start overflow-hidden rounded-lg border border-border bg-black text-left">
         {snapshot.thumbnail_url ? (
-          <img src={snapshot.thumbnail_url} alt={`Visual checkpoint at ${fmtMmSs(snapshot.time_s)}`} className="h-full w-full object-contain transition-transform group-hover:scale-[1.02]" />
+          <CheckpointImage src={snapshot.thumbnail_url} alt={`Visual checkpoint at ${fmtMmSs(snapshot.time_s)}`} className="h-full w-full object-contain transition-transform group-hover:scale-[1.02]" />
         ) : <div className="flex aspect-video items-center justify-center text-xs text-white/60">No thumbnail</div>}
         <span className="absolute bottom-1 left-1 rounded bg-black/75 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">{fmtMmSs(snapshot.time_s)}</span>
       </button>
@@ -992,6 +1003,10 @@ export default function VideoSyncPlayer({
 
   useEffect(() => {
     setEvents(session.event_timeline || []);
+    setActiveEventIdx(null);
+    setEditingIdx(null);
+  }, [session.id, session.event_timeline]);
+  useEffect(() => {
     setManualVisualReviews(
       Array.isArray(session?.[analysisField]?._manual_annotation_visual_reviews)
         ? session[analysisField]._manual_annotation_visual_reviews
@@ -1003,9 +1018,7 @@ export default function VideoSyncPlayer({
         : [],
     );
     setSelectedEventFilters([]);
-    setActiveEventIdx(null);
-    setEditingIdx(null);
-  }, [analysisField, session.id, session.event_timeline, session?.[analysisField]?._manual_annotation_visual_reviews_updated_at, session?.[analysisField]?._visual_snapshot_reviews_updated_at]);
+  }, [analysisField, session.id, session?.[analysisField]?._manual_annotation_visual_reviews_updated_at, session?.[analysisField]?._visual_snapshot_reviews_updated_at]);
 
   useEffect(() => {
     setPendingManualReviewIds(new Set());
@@ -1476,7 +1489,7 @@ export default function VideoSyncPlayer({
     for (let i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]);
     const res = await base44.functions.invoke("whisperSTT", {
       audio_base64: btoa(bin),
-      prompt: "Clinical observation notes. Vocabulary includes glans, engorged, engorgement, tumescence, foreskin, scrotum, perineum and plantar flexion.",
+      prompt: "Glans, engorged, engorgement, tumescence, foreskin, scrotum, perineum, plantar flexion.",
       mime_type: mimeType,
       provider: readSttProviderPreference(),
     });
@@ -1497,7 +1510,7 @@ export default function VideoSyncPlayer({
         createRecorder:stream=>new MediaRecorder(stream,{mimeType:MediaRecorder.isTypeSupported('audio/webm;codecs=opus')?'audio/webm;codecs=opus':MediaRecorder.isTypeSupported('audio/webm')?'audio/webm':'audio/ogg'}),
         transcribe:transcribeAudio,createMeter:reviewMicrophoneMeter,onLevel:setDictationLevel,
         onText:(text,previous)=>{const next=mergeReviewDictation(latestNewNoteRef.current,previous,text);latestNewNoteRef.current=next;setNewNote(next);},
-        onState:(phase,message)=>{setDictationPhase(phase);setIsListening(['requesting','listening'].includes(phase));setInterimText(phase==='transcribing'?'Finishing dictation…':'');if(message)setAutoTagError(message);else if(phase==='requesting')setAutoTagError('');},
+        onState:(phase,message)=>{setDictationPhase(phase);setIsListening(['requesting','listening'].includes(phase));setInterimText(phase==='transcribing'?'Finishing dictation…':'');setAutoTagError(message||'');},
       });
       await dialogMicrophone.current.start();return;
     }
@@ -1769,7 +1782,7 @@ export default function VideoSyncPlayer({
   const submitAnnotation=async()=>{
     if(annotationSubmitPending.current||savingEvent)return;
     annotationSubmitPending.current=true;const epoch=dialogDictationEpoch.current;
-    try{await dialogMicrophone.current?.stop();if(epoch!==dialogDictationEpoch.current)return;await commitAdd({resume:true,noteOverride:latestNewNoteRef.current});}finally{annotationSubmitPending.current=false;}
+    try{const wasRecording=['listening','transcribing'].includes(dialogMicrophone.current?.phase);await dialogMicrophone.current?.stop();if(wasRecording&&dialogMicrophone.current?.canRetry)return;if(epoch!==dialogDictationEpoch.current)return;await commitAdd({resume:true,noteOverride:latestNewNoteRef.current});}finally{annotationSubmitPending.current=false;}
   };
 
   const annotationTime=()=>{
@@ -1830,31 +1843,8 @@ export default function VideoSyncPlayer({
     }
     setVisualMarkupTarget(null);
   };
-  const reviewVisualMarkup=async(annotation,reference,nextReference,observation)=>{
-    const evidence=await buildMarkedReviewEvidence(annotation,null,null);
-    const allowed=visualCameraAreas(annotation.camera);
-    const permitted=[...new Set(annotation.shapes.filter(s=>s.type!=='scale').map(visualArea))].filter(a=>
-      allowed.some(candidate=>candidate.key===a.key)||(allowed.some(candidate=>candidate.key==='left-hand')&&/^hand-[12]$/.test(a.key)));
-    const reviewSchema={...MARKED_REVIEW_SCHEMA,properties:{...MARKED_REVIEW_SCHEMA.properties,findings:{type:'array',items:{...MARKED_REVIEW_SCHEMA.properties.findings.items,properties:{...MARKED_REVIEW_SCHEMA.properties.findings.items.properties,region:{type:'string',enum:[...new Set(permitted.map(a=>a.region))]}}}}}};
-    const result=await base44.integrations.Core.InvokeLLM({foreground:true,model:'claude_sonnet_4_6',temperature:0,max_tokens:2000,images:evidence.images,response_json_schema:reviewSchema,
-      prompt:`${markedReviewPrompt('',annotation.camera)}
-${evidence.prompt}
-${buildSarahPersonalityPrompt(readSarahPersonalitySettings(),{isTechnical:false})}\nCURRENT FRAME ONLY. Determine visible posture, shaft orientation, hand contact and support directly from CURRENT pixels before naming a state. Check whether flesh is held, resting, or obscured. Do not infer rigidity, support, arousal, or change from color, session time or a note. If unresolved, omit that claim. Set comparison and uncertainty to empty strings. Use one short observation per region, plain English.`});
-    const findings=(Array.isArray(result?.findings)?result.findings:[]).filter(f=>permitted.some(a=>f.area_key?a.key===f.area_key:a.region===f.region)).map(f=>({...f,comparison:'',status:'observed'}));
-    if((reference||nextReference)&&findings.length){
-      const paired=await buildMarkedReviewEvidence(annotation,reference,nextReference);
-      const comparison=await base44.integrations.Core.InvokeLLM({foreground:true,model:'claude_sonnet_4_6',temperature:0,max_tokens:1200,images:paired.images,response_json_schema:reviewSchema,
-        prompt:`${visualCameraScope(annotation.camera)}
-${paired.prompt}
-Current-frame observations: ${JSON.stringify(findings.map(({area_key,observation})=>({area_key,observation})))}. Local color checks: ${JSON.stringify(paired.colorEvidence)}. Make a color comparison only where distinct is true AND the same patch is visually identifiable. Compare only the same identifiable visible structure across labeled frames. For color, first check surrounding surfaces for a global lighting or exposure shift, then compare the same local patch. Omit unsupported differences, physiology, generic caveats and repetitions. Do not identify Hand 1 or Hand 2 across frames. Put only a concise, time-labeled difference in comparison. Use exact area_key. User context is not visual evidence: ${observation||''}`});
-      for(const f of findings){const match=comparison?.findings?.find(c=>c.area_key&&c.area_key===f.area_key);
-        if(match?.status==='changed'&&match.comparison){f.comparison=String(match.comparison);f.status='changed';}
-        else if(match?.status==='unchanged')f.status='unchanged';
-      }
-    }
-    return {summary:String(result?.summary||''),findings,frame_capture_id:annotation.frame.capture_id,frame_session_time_s:annotation.frame.session_time_s};
-
-  };
+  const reviewVisualMarkup=(annotation,reference,nextReference,observation)=>
+    reviewMarkedFrame(annotation,reference,nextReference,observation,base44.integrations.Core.InvokeLLM);
   const captureMarkupCamera=async(key,time)=>{
     const feed=videoFeeds[key];if(!feed?.src)throw Error('Load this camera in Video Feeds before marking it.');
     const camera={...annotationCameraFromFeed({...feed,key}),source_name:feed.fileName||feed.label||key};
@@ -3102,11 +3092,11 @@ Current-frame observations: ${JSON.stringify(findings.map(({area_key,observation
               <div className="grid gap-3 md:grid-cols-2">
                 <button type="button" onClick={() => { setSnapshotComparison(null); openSnapshotInFullTelemetry({ ...snapshot, time_s: priorTime, source_video_role: priorSnapshot?.source_video_role || snapshot.source_video_role }); }} className="rounded-lg border border-border bg-black p-2 text-left">
                   <p className="mb-2 font-mono text-xs font-semibold text-muted-foreground">Before · {fmtMmSs(priorTime)} · click to inspect</p>
-                  {priorImage ? <img src={priorImage} alt={`Prior checkpoint at ${fmtMmSs(priorTime)}`} className="max-h-[62vh] w-full object-contain" /> : <div className="flex h-64 items-center justify-center text-sm text-muted-foreground">No paired frame saved</div>}
+                  {priorImage ? <CheckpointImage src={priorImage} alt={`Prior checkpoint at ${fmtMmSs(priorTime)}`} className="max-h-[62vh] w-full object-contain" /> : <div className="flex h-64 items-center justify-center text-sm text-muted-foreground">No paired frame saved</div>}
                 </button>
                 <button type="button" onClick={() => { setSnapshotComparison(null); openSnapshotInFullTelemetry(snapshot); }} className="rounded-lg border border-primary/40 bg-black p-2 text-left">
                   <p className="mb-2 font-mono text-xs font-semibold text-primary">Current · {fmtMmSs(snapshot.time_s)} · click to inspect</p>
-                  {snapshot.thumbnail_url ? <img src={snapshot.thumbnail_url} alt={`Current checkpoint at ${fmtMmSs(snapshot.time_s)}`} className="max-h-[62vh] w-full object-contain" /> : <div className="flex h-64 items-center justify-center text-sm text-muted-foreground">No current frame saved</div>}
+                  {snapshot.thumbnail_url ? <CheckpointImage src={snapshot.thumbnail_url} alt={`Current checkpoint at ${fmtMmSs(snapshot.time_s)}`} className="max-h-[62vh] w-full object-contain" /> : <div className="flex h-64 items-center justify-center text-sm text-muted-foreground">No current frame saved</div>}
                 </button>
               </div>
               {focus.length > 0 && <div className="flex flex-wrap gap-1.5">{[...new Set(focus)].map((area) => <span key={area} className="rounded-full border border-primary/30 bg-primary/10 px-2 py-1 text-xs font-semibold text-primary">{area}</span>)}</div>}
@@ -3139,7 +3129,7 @@ Current-frame observations: ${JSON.stringify(findings.map(({area_key,observation
           <DialogHeader className="pr-8">
             <DialogTitle className="text-sm text-primary">New Event at {fmtMmSs(annotationTime())}</DialogTitle>
             <DialogDescription className="text-xs">
-              Capture the current video moment and save it back to this {recordLabel}.
+              Add a note at this frame.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
@@ -3194,11 +3184,11 @@ Current-frame observations: ${JSON.stringify(findings.map(({area_key,observation
               <meter min="0" max="1" value={dictationLevel} aria-label="Microphone input level" className="h-3 w-20"/>
               {dictationPhase==='requesting'?'Opening microphone…':'Listening · M stops · completed sentences appear as they settle'}
             </div>}
-            <div className="rounded-lg border border-border bg-muted/25 px-3 py-2">
+            {(autoTagging || autoTagSuggestion || autoTagError) && <div className="rounded-lg border border-border bg-muted/25 px-3 py-2">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
                   <Sparkles className="h-3 w-3 text-primary" />
-                  AI Annotation Tags
+                  {autoTagError && !autoTagSuggestion ? "Event note" : "Annotation tags"}
                 </div>
                 {autoTagging && (
                   <span className="inline-flex items-center gap-1 text-[10px] text-primary">
@@ -3223,16 +3213,12 @@ Current-frame observations: ${JSON.stringify(findings.map(({area_key,observation
                 <div className="mt-2 flex flex-wrap gap-1">
                   {autoTagSuggestion.annotation_tags.map((tag) => <AnnotationTagPill key={tag} value={tag} />)}
                 </div>
-              ) : (
-                <p className="mt-1 text-[10px] text-muted-foreground/75">
-                  Tags are generated once when you save, then added to the event note.
-                </p>
-              )}
+              ) : null}
               {autoTagSuggestion?.rationale && autoTagSuggestion.rationale !== "Local keyword fallback" && (
                 <p className="mt-1 text-[10px] text-muted-foreground/75">{autoTagSuggestion.rationale}</p>
               )}
-              {autoTagError && <p className="mt-1 text-[10px] text-destructive">{autoTagError}</p>}
-            </div>
+              {autoTagError && <p role="status" className="mt-1 text-xs">{autoTagError} {dialogMicrophone.current?.canRetry&&<button type="button" className="underline" onClick={()=>void dialogMicrophone.current.retry()}>Retry recording</button>}</p>}
+            </div>}
             {isListening && (
               <p className="text-[10px] flex items-center gap-1.5 text-destructive">
                 <span className="w-1.5 h-1.5 rounded-full bg-destructive animate-pulse inline-block shrink-0" />
@@ -4255,7 +4241,7 @@ Current-frame observations: ${JSON.stringify(findings.map(({area_key,observation
                           )}
                           <span className="text-[10px] text-foreground leading-tight line-clamp-2">{ev.note}</span>
                           <ManualNoteSarahRead
-                            review={manualReviewForEvent(ev)}
+                            review={manualReviewForEvent(ev)} markedReview={ev.visual_annotation?.ai_review?.needs_recheck ? null : ev.visual_annotation?.ai_review}
                             pending={[...pendingManualReviewIds].some(key => key.endsWith(`:${manualReviewEventKey(ev)}`))}
                       cameraLabel={videoFeeds[activeFeedKey]?.label || activeFeedKey}
                       onReview={["manual", "voice"].includes(ev.source) ? () => queueManualAnnotationVisualReview(ev, { quiet: false, forceReview: true }) : undefined}
@@ -4323,7 +4309,7 @@ Current-frame observations: ${JSON.stringify(findings.map(({area_key,observation
                         )}
                         <span className="text-xs text-foreground leading-tight">{ev.note}</span>
                         <ManualNoteSarahRead
-                          review={manualReviewForEvent(ev)}
+                          review={manualReviewForEvent(ev)} markedReview={ev.visual_annotation?.ai_review?.needs_recheck ? null : ev.visual_annotation?.ai_review}
                           pending={[...pendingManualReviewIds].some(key => key.endsWith(`:${manualReviewEventKey(ev)}`))}
                       cameraLabel={videoFeeds[activeFeedKey]?.label || activeFeedKey}
                       onReview={["manual", "voice"].includes(ev.source) ? () => queueManualAnnotationVisualReview(ev, { quiet: false, forceReview: true }) : undefined}
@@ -4502,7 +4488,7 @@ Current-frame observations: ${JSON.stringify(findings.map(({area_key,observation
                     background: isActive || isCurrent ? color + "28" : isNearby ? color + "18" : color + "08",
                     borderLeft: `3px solid ${isNearby ? color : color + "55"}`,
                     outline: isCurrent ? `1px solid ${color}66` : "none",
-                    opacity: isNearby ? 1 : 0.55,
+                    opacity: 1,
                   }}
                 >
                   <button onClick={() => seekToEvent(ev, i)} className="font-mono text-[11px] font-bold shrink-0 mt-0.5" style={{ color: isNearby ? color : color + "99" }}>
@@ -4530,7 +4516,7 @@ Current-frame observations: ${JSON.stringify(findings.map(({area_key,observation
                     <button type="button" onClick={() => seekToEvent(ev, i)} className="text-left text-xs text-foreground leading-snug">{ev.note}</button>
                     {ev.visual_annotation?.shapes?.length?<button type="button" className="visual-event-open" onClick={()=>openVisualMarkup(ev,i)}>View marks &amp; findings · {ev.visual_annotation.shapes.length} marks · {ev.visual_annotation.camera?.label}</button>:<VisualEventSummary annotation={ev.visual_annotation} onOpen={key=>openVisualMarkup(ev,i,key)}/>}
                     <ManualNoteSarahRead
-                      review={manualReviewForEvent(ev)}
+                      review={manualReviewForEvent(ev)} markedReview={ev.visual_annotation?.ai_review?.needs_recheck ? null : ev.visual_annotation?.ai_review}
                       pending={[...pendingManualReviewIds].some(key => key.endsWith(`:${manualReviewEventKey(ev)}`))}
                       cameraLabel={videoFeeds[activeFeedKey]?.label || activeFeedKey}
                       onReview={["manual", "voice"].includes(ev.source) ? () => queueManualAnnotationVisualReview(ev, { quiet: false, forceReview: true }) : undefined}
