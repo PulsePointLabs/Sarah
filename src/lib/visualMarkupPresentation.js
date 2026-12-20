@@ -63,7 +63,7 @@ export function formatVisualProse(value){
 }
 // Keep older reports readable without modifying the stored observations.
 export function visibleFindingText(value) {
-  const sentences = formatVisualProse(value).replace(/\s+with no (?:prior|earlier|comparison) frame available\b/gi,'').split(/(?<=[.!?])\s+(?=[A-Z0-9])/);
+  const sentences = formatVisualProse(value).replace(/\bthe subject['’]s\b/gi,'your').replace(/\bthe subject\b/gi,'Ben').replace(/\s+with no (?:prior|earlier|comparison) frame available\b/gi,'').split(/(?<=[.!?])\s+(?=[A-Z0-9])/);
   return sentences.filter(sentence => !/\b(?:RGB|HSV|white.balance|sampled color distance|global exposure|lighting variation|image.plane)\b|L\*|\bno (?:prior|earlier|comparison|baseline) (?:\w+ )?frames?\b|\bno frames? (?:was |were )?(?:supplied|provided)|\bblood.flow measurement/i.test(sentence)).join(' ').trim();
 }
 export function moveVisualShape(shape,dx,dy){

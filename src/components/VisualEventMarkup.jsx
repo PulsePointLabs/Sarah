@@ -269,10 +269,10 @@ export default function VisualEventMarkup({initial,frame,camera,events=[],eventI
     if(busy||!ready||drawing||moving)return;
     setBusy(true);setSuggesting(true);setError('');setSuggestionStatus('');
     try{
-      let proposals=suggestionCache.current.get(draft.frame);
+      let partial=false,proposals=suggestionCache.current.get(draft.frame);
       if(!proposals){
-        proposals=await requestVisualLandmarks(draft,onSuggest,baseline);
-        suggestionCache.current.set(draft.frame,proposals);
+        proposals=await requestVisualLandmarks(draft,onSuggest,baseline,()=>{partial=true;});
+        if(!partial)suggestionCache.current.set(draft.frame,proposals);
       }
       const occupied=new Set(draft.shapes.filter(isVisualRegion).map(s=>visualArea(s).key));
       const occupiedHands=draft.shapes.filter(s=>isVisualRegion(s)&&/^(left-hand|right-hand|hand-[12])$/.test(s.area_key));
@@ -287,7 +287,7 @@ export default function VisualEventMarkup({initial,frame,camera,events=[],eventI
         setDraft(prev=>({...prev,shapes:[...prev.shapes,...additions]}));
         chooseArea(additions[0].area_key);setSelected(additions[0].id);setTool('select');
       }
-      setSuggestionStatus(additions.length?`${additions.length} draft outline${additions.length===1?'':'s'}. Drag to adjust or delete any miss. Use these marks to accept.`:'No additional landmarks identified clearly.');
+      setSuggestionStatus(partial?'Available marks are ready. Tap Suggest landmarks to retry the remaining areas.':additions.length?`${additions.length} draft outline${additions.length===1?'':'s'}. Drag to adjust or delete any miss. Use these marks to accept.`:'No additional landmarks identified clearly.');
     }catch(e){setError(e.message||'Landmark suggestions unavailable. You can still draw manually.');}
     finally{setBusy(false);setSuggesting(false);}
   };
@@ -326,7 +326,7 @@ export default function VisualEventMarkup({initial,frame,camera,events=[],eventI
       <aside>
         {onSuggest&&<section className="visual-copilot">{baseline&&<small>Using baseline at {visualClock(baseline.frame.session_time_s)}</small>}<button type="button" disabled={busy||!ready||!!drawing} onClick={suggest}>{suggesting?'Finding landmarks…':'Suggest landmarks'}</button><small role="status">{suggestionStatus||'Sends this frame to Claude for editable suggestions.'}</small></section>}
         <details className="visual-tool-guide" aria-label="How to use the selected tool"><summary>{visualToolGuide(tool,angle.current.length)[0]}</summary><p>{visualToolGuide(tool,angle.current.length)[1]}</p><small>{visualToolGuide(tool,angle.current.length)[2]} Drag the lower-right handle in Select to resize.</small>{drawing&&<span role="status">{['distance','scale','angle'].includes(tool)?`${angle.current.length} point(s) placed`:'Release to finish this mark'}</span>}</details>
-        <section className="visual-control-card" data-region={area.region}><label>Body area<select aria-label="Body regions" style={{borderLeft:`5px solid ${area.color}`}} value={areaKey} onChange={e=>chooseArea(e.target.value)}>
+        <section className="visual-control-card" data-region={area.region}><label>Body area<select aria-label="Body regions" style={{borderLeft:`5px solid ${area.color}`}} value={areaKey} onChange={e=>{const key=e.target.value;chooseArea(key);if(tool==='select'&&!draft.shapes.some(s=>isVisualRegion(s)&&visualArea(s).key===key))activateTool('ellipse');}}>
  {!cameraAreas.some(a=>a.key===areaKey)&&<option value={areaKey}>{area.label}</option>}{Object.entries(cameraAreas.reduce((groups,a)=>{const key=/foot|toes|thigh|knee|lower-leg/.test(a.key)?'Lower limbs':/hand|arm|shoulder/.test(a.key)?'Upper limbs':/skin|other/.test(a.key)?'Other areas':'Body';(groups[key]??=[]).push(a);return groups;},{})).map(([group,items])=><optgroup key={group} label={group}>{items.map(a=><option key={a.key} value={a.key}>{a.label}</option>)}</optgroup>)}</select></label>
         {['distance','angle'].includes(tool)&&<><VisualChoiceMenu label="Measurement" disabled={busy} value={label} options={[...new Set([visualMeasurementLabel(area,tool),...VISUAL_ASPECTS[area.region].filter(a=>tool==='angle'?/angle/i.test(a):/width|length/i.test(a))])].map(t=>({value:t,label:t}))} onChange={value=>{setTarget(value);setLabel(value);}}/></>}
 

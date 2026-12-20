@@ -1,6 +1,7 @@
 import {visualShapeBounds,visualCameraAreas,visualCameraScope,visualArea,visualAreaGroups,isVisualRegion} from './visualAnatomy.js';
 import {loadVisualImage,visualClock,sameVisualCamera,visualAnnotationAIContext} from './visualEventAnnotation.js';
 import {VISUAL_REGIONS,visualCropBox,visibleFindingText} from './visualMarkupPresentation.js';
+import {buildSarahPersonalityPrompt,readSarahPersonalitySettings} from '../utils/sarahPersonality.js';
 export const VISUAL_REVIEW_VERSION=3;
 const imagePayload=(canvas,filename)=>({filename,media_type:'image/jpeg',data:canvas.toDataURL('image/jpeg',.9).split(',')[1]});
 // A robust scene reference helps distinguish local shifts from exposure changes.
@@ -67,7 +68,10 @@ Report one short, concrete observation per supplied area_key. Follow the visible
 Use plain English. Omit data values, lighting explanations, disclaimers and statements about the availability of comparisons. Give one brief overview, keeping the details in their region. Return the requested JSON.`;
 }
 
-export async function reviewMarkedFrame(annotation,reference,nextReference,observation,invoke){
+export async function reviewMarkedFrame(annotation,reference,nextReference,observation,invoke,recordType='session'){
+    const voice=buildSarahPersonalityPrompt(readSarahPersonalitySettings());
+    const purpose=recordType==='body_exploration'?'Track visible physical responses before, during and after the recorded procedure. Separate device placement or traction from a change in tissue appearance.':'Track visible sexual response during masturbation: changes in shaft fullness or projection, glans exposure, scrotal position, and lower-body posture when supported by the images.';
+    const direction=voice+'\nSpeak directly to Ben in plain English using you and your. Never call Ben the subject, patient or participant. '+purpose+' Report what the images show. Avoid guessing sensation, stimulation, rigidity or cause. Distinguish device outline and reflections from anatomy.';
     const evidence=await buildMarkedReviewEvidence(annotation,null,null);
     const allowed=visualCameraAreas(annotation.camera);
     const permitted=[...new Set(annotation.shapes.filter(s=>s.type!=='scale').map(visualArea))].filter(a=>
@@ -75,25 +79,28 @@ export async function reviewMarkedFrame(annotation,reference,nextReference,obser
     if(!permitted.length)throw Error('Mark a body area before asking for a visual review.');
     const reviewSchema={...MARKED_REVIEW_SCHEMA,properties:{...MARKED_REVIEW_SCHEMA.properties,findings:{type:'array',items:{...MARKED_REVIEW_SCHEMA.properties.findings.items,properties:{...MARKED_REVIEW_SCHEMA.properties.findings.items.properties,area_key:{type:'string',enum:permitted.map(a=>a.key)},region:{type:'string',enum:[...new Set(permitted.map(a=>a.region))]}}}}}};
     const result=await invoke({foreground:true,model:'claude_sonnet_4_6',temperature:0,max_tokens:2000,images:evidence.images,response_json_schema:reviewSchema,
-      prompt:`${markedReviewPrompt(annotation.camera)}
+      prompt:`${direction}
+${markedReviewPrompt(annotation.camera)}
 ${evidence.prompt}
-CURRENT FRAME ONLY. Set comparison and uncertainty to empty strings. Describe position and visible contact within the marked areas.`});
+CURRENT FRAME ONLY. Set comparison and uncertainty to empty strings. Describe relevant visible appearance and contact within the marked areas. In the overview lead with the most informative finding.`});
     const findings=(Array.isArray(result?.findings)?result.findings:[]).filter(f=>permitted.some(a=>f.area_key?a.key===f.area_key:a.region===f.region)).map(f=>({...f,comparison:'',status:'observed'}));
-    let comparisonTimes=[];
+    let comparisonTimes=[],summary=result?.summary;
     if(!findings.length)throw Error('Sarah could not identify the marked anatomy in this frame. Your marks are still available to adjust.');
     if(reference||nextReference){
       const paired=await buildMarkedReviewEvidence(annotation,reference,nextReference);
       comparisonTimes=paired.comparisonTimes;
       const comparison=await invoke({foreground:true,model:'claude_sonnet_4_6',temperature:0,max_tokens:1200,images:paired.images,response_json_schema:reviewSchema,
-        prompt:`${visualCameraScope(annotation.camera)}
+        prompt:`${direction}
+${visualCameraScope(annotation.camera)}
 ${paired.prompt}
-Current-frame observations: ${JSON.stringify(findings.map(({area_key,observation})=>({area_key,observation})))}. Local color checks: ${JSON.stringify(paired.colorEvidence)}. Make a color comparison only where distinct is true AND the same patch is visually identifiable. Compare only the same identifiable visible structure across labeled frames. For color, first check surrounding surfaces for a global lighting or exposure shift, then compare the same local patch. Omit unsupported differences, physiology, generic caveats and repetitions. Do not identify Hand 1 or Hand 2 across frames. Output only a short visible difference and its timestamp. Exclude color values, geometry of drawn outlines, and statements about missing frames. Leave comparison empty when lighting or coverage prevents a comparison. Never claim a new device appeared just because its region was unmarked earlier. Use exact area_key. User context is not visual evidence: ${observation||''}`});
+Current-frame observations: ${JSON.stringify(findings.map(({area_key,observation})=>({area_key,observation})))}. Local color checks: ${JSON.stringify(paired.colorEvidence)}. Make a color comparison only where distinct is true AND the same patch is visually identifiable. Compare only the same identifiable visible structure across labeled frames. For color, first check surrounding surfaces for a global lighting or exposure shift, then compare the same local patch. Omit unsupported differences, physiology, generic caveats and repetitions. Do not identify Hand 1 or Hand 2 across frames. For each changed area describe the earlier and current appearance with timestamps. In summary give the most important supported change in one plain sentence. Exclude color values, geometry of drawn outlines, and statements about missing frames. Leave comparison empty when lighting or coverage prevents a comparison. Never claim a new device appeared just because its region was unmarked earlier. Use exact area_key. User context is not visual evidence: ${observation||''}`});
       for(const f of findings){const match=comparison?.findings?.find(c=>c.area_key&&c.area_key===f.area_key);
         const matchedArea=[reference,nextReference].some(other=>other?.shapes?.some(s=>visualArea(s).key===f.area_key));
         if(matchedArea&&match?.status==='changed'&&match.comparison){f.comparison=String(match.comparison);f.status='changed';}
         else if(match?.status==='unchanged')f.status='unchanged';
       }
+      if(findings.some(f=>f.status==='changed')&&visibleFindingText(comparison?.summary))summary=comparison.summary;
     }
-    return {comparison_times:comparisonTimes,summary:visibleFindingText(result?.summary),findings:findings.map(f=>({...f,observation:visibleFindingText(f.observation),comparison:visibleFindingText(f.comparison)})),frame_capture_id:annotation.frame.capture_id,frame_session_time_s:annotation.frame.session_time_s};
+    return {comparison_times:comparisonTimes,summary:visibleFindingText(summary),findings:findings.map(f=>({...f,observation:visibleFindingText(f.observation),comparison:visibleFindingText(f.comparison)})),frame_capture_id:annotation.frame.capture_id,frame_session_time_s:annotation.frame.session_time_s};
 
   }

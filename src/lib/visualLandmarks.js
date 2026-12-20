@@ -99,7 +99,7 @@ async function locate(invoke,{response_json_schema,...payload}){
     }
   }
 }
-export async function requestVisualLandmarks(draft,invoke,baseline=null){
+export async function requestVisualLandmarks(draft,invoke,baseline=null,onPartial=()=>{}){
   const areas=visualCameraAreas(draft.camera).filter(a=>a.key!=='other');
   const hands=areas.filter(a=>a.key.endsWith('-hand'));
   const candidates=areas.filter(a=>!hands.includes(a));
@@ -153,12 +153,13 @@ export async function requestVisualLandmarks(draft,invoke,baseline=null){
     if(trackedKeys.has(area)||!candidates.some(a=>a.key===area)||proposals.some(s=>s.area_key===area))continue;
     proposals.push(...landmarkShapes([{area_key:area,x1:bounds.left*canvas.width,y1:bounds.top*canvas.height,x2:bounds.right*canvas.width,y2:bounds.bottom*canvas.height}],candidates,canvas.width,canvas.height));
   }
-  if(!proposals.length)return tracked;
+
   // Review batches of four enlarged, locally gridded crops. Each tile has its own origin.
   const verified=[...tracked];
   const tile=768;
-  for(let start=0;start<proposals.length;start+=4){
-    const batch=proposals.slice(start,start+4);
+  async function verify(list){
+  for(let start=0;start<list.length;start+=4){
+    const batch=list.slice(start,start+4);
     const images=[];
     const boxes=batch.map(s=>{
       const crop=document.createElement('canvas');crop.width=tile;crop.height=tile;
@@ -209,6 +210,48 @@ export async function requestVisualLandmarks(draft,invoke,baseline=null){
         verified.push({...shape,type:'highlight',points:outline.map(p=>({x:box.x+box.w*p.x/tile,y:box.y+box.h*p.y/tile}))});
       }else verified.push({...shape,points});
     }
+  }
+  }
+  await verify(proposals);
+  try {
+  if(mainView){
+    const targetAreas={penis:'visible shaft and glans, including visible tissue seen through a clear device; exclude device walls',scrotum:'visible scrotal skin below the shaft',abdomen:'visible lower abdominal wall on the torso side of the groin',pelvis:'surface region across the pubis between the lower abdomen and upper inner thighs; a broader region which may contain other structures','left-thigh':'your anatomical left upper leg, including visible portions reaching the frame edge','right-thigh':'your anatomical right upper leg, including visible portions reaching the frame edge'};
+    const missing=Object.keys(targetAreas).filter(key=>!verified.some(shape=>shape.area_key===key));
+    if(missing.length){
+      const check=await locate(invoke,{foreground:true,model:'claude_sonnet_4_6',temperature:0,max_tokens:800,
+        images:[{filename:'remaining-main-regions.jpg',media_type:'image/jpeg',data:canvas.toDataURL('image/jpeg',.9).split(',')[1]}],
+        prompt:visualCameraScope(draft.camera)+' Look individually for these remaining regions in the dominant body. Regions can overlap. Partial visibility at an image edge is sufficient if identifiable. Use the center of the actual tissue, following its visible extent only. Read the ruler in pixels on this '+canvas.width+' by '+canvas.height+' image. Omit hidden areas. Return landmarks with area_key and box [left,top,right,bottom]. '+missing.map(k=>k+' = '+targetAreas[k]).join('; '),
+        response_json_schema:{type:'object',properties:{landmarks:{type:'array',items:{type:'object',properties:{area_key:{enum:missing,type:'string'},box:{type:'array',items:{type:'integer'}}},required:['area_key','box']}}},required:['landmarks']}});
+      await verify(landmarkShapes(Array.isArray(check?.landmarks)?check.landmarks:[],candidates.filter(a=>missing.includes(a.key)),canvas.width,canvas.height));
+    }
+  }
+  // In the upright view the paired thighs extend on opposite sides of the groin.
+  // Resolve an overlapping or missing partner on a side-specific crop.
+  if(mainView){
+    const boxOf=s=>visualShapeBounds(tracked.includes(s)?{...s,points:rotateBox(s.points,turn)}:s);
+    const groin=verified.find(s=>s.area_key==='scrotum')||verified.find(s=>s.area_key==='penis');
+    const thighs=verified.filter(s=>s.area_key.endsWith('-thigh'));
+    if(groin&&thighs.length){
+      const mid=(boxOf(groin).left+boxOf(groin).right)/2;
+      const first=thighs[0],other=thighs[1],b=boxOf(first);
+      const firstX=(b.left+b.right)/2,otherX=other?(boxOf(other).left+boxOf(other).right)/2:mid;
+      if(!other||(firstX-mid)*(otherX-mid)>=0){
+        if(other&&!tracked.includes(other))verified.splice(verified.indexOf(other),1);
+        if(!other||!tracked.includes(other)){
+          const key=first.area_key==='right-thigh'?'left-thigh':'right-thigh';
+          const x0=firstX<mid?mid:0,x1=firstX<mid?1:mid;
+          const crop=document.createElement('canvas');crop.width=Math.max(1,Math.round((x1-x0)*canvas.width));crop.height=canvas.height;
+          const ctx=crop.getContext('2d');ctx.drawImage(image,x0*image.width,0,(x1-x0)*image.width,image.height,0,0,crop.width,crop.height);grid(ctx,crop.width,crop.height);
+          const found=await locate(invoke,{foreground:true,model:'claude_sonnet_4_6',temperature:0,max_tokens:650,images:[{filename:'remaining-thigh.jpg',media_type:'image/jpeg',data:crop.toDataURL('image/jpeg',.9).split(',')[1]}],prompt:'This upright crop covers only one side of the body. Locate the visible upper leg extending from the groin toward the bottom of the photo. Ignore inset video and telemetry. Use the ruler on this '+crop.width+' by '+crop.height+' crop. Return a tight box in pixels [left,top,right,bottom], or null if hidden.',response_json_schema:{type:'object',properties:{box:{type:['array','null'],items:{type:'integer'}}},required:['box']}});
+          for(const shape of landmarkShapes([{area_key:key,box:found?.box}],candidates,crop.width,crop.height))
+            verified.push({...shape,points:shape.points.map(p=>({x:x0+p.x*(x1-x0),y:p.y}))});
+        }
+      }
+    }
+  }
+  } catch(error){
+    if(!verified.length)throw error;
+    onPartial();
   }
   return verified.map(s=>tracked.includes(s)||!turn?s:{...s,points:rotateBox(s.points,-turn)});
 }

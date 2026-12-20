@@ -1848,7 +1848,7 @@ export default function VideoSyncPlayer({
     setVisualMarkupTarget(null);
   };
   const reviewVisualMarkup=(annotation,reference,nextReference,observation)=>
-    reviewMarkedFrame(annotation,reference,nextReference,observation,base44.integrations.Core.InvokeLLM);
+    reviewMarkedFrame(annotation,reference,nextReference,observation,base44.integrations.Core.InvokeLLM,recordType);
   const captureMarkupCamera=async(key,time)=>{
     const feed=videoFeeds[key];if(!feed?.src)throw Error('Load this camera in Video Feeds before marking it.');
     const camera={...annotationCameraFromFeed({...feed,key}),source_name:feed.fileName||feed.label||key};
