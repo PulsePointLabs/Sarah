@@ -1,4 +1,4 @@
-import {visualArea,VISUAL_AREAS} from './visualAnatomy.js';
+import {visualArea,visualShapeBounds,VISUAL_AREAS} from './visualAnatomy.js';
 export const VISUAL_REGIONS=['Scrotum','Penis / glans','Feet','Toes','Skin','Other',...new Set(VISUAL_AREAS.slice(8).map(a=>a.region))];
 export function visualRegion(shape){
   if(shape.area_key||shape.body_area)return visualArea(shape).region;
@@ -73,8 +73,10 @@ export function moveVisualShape(shape,dx,dy){
 }
 export function hitVisualShape(shapes,p,width,height,tolerance=10){
  const distance=(p,a,b)=>{const x=p.x*width,y=p.y*height,ax=a.x*width,ay=a.y*height,bx=b.x*width,by=b.y*height;const d=(bx-ax)**2+(by-ay)**2,t=d?Math.max(0,Math.min(1,((x-ax)*(bx-ax)+(y-ay)*(by-ay))/d)):0;return Math.hypot(x-ax-t*(bx-ax),y-ay-t*(by-ay));};
- return [...shapes].reverse().find(shape=>{
-  if(['ellipse','rectangle','color'].includes(shape.type)&&shape.points.length===2){const[a,b]=shape.points,l=Math.min(a.x,b.x),r=Math.max(a.x,b.x),t=Math.min(a.y,b.y),bt=Math.max(a.y,b.y);return p.x>=l-tolerance/width&&p.x<=r+tolerance/width&&p.y>=t-tolerance/height&&p.y<=bt+tolerance/height;}
+ const area=shape=>{if(shape.points.length<2||!['ellipse','rectangle','color','highlight'].includes(shape.type))return 0;const b=visualShapeBounds(shape);return (b.right-b.left)*(b.bottom-b.top);};
+ const ordered=[...shapes].reverse().sort((a,b)=>area(a)-area(b));
+ const pick=slop=>ordered.find(shape=>{
+  if(['ellipse','rectangle','color'].includes(shape.type)&&shape.points.length===2){const[a,b]=shape.points,l=Math.min(a.x,b.x),r=Math.max(a.x,b.x),t=Math.min(a.y,b.y),bt=Math.max(a.y,b.y);if(shape.type==='ellipse'){const rx=(r-l)/2+slop/width,ry=(bt-t)/2+slop/height;return rx>0&&ry>0&&((p.x-(l+r)/2)/rx)**2+((p.y-(t+bt)/2)/ry)**2<=1;}return p.x>=l-slop/width&&p.x<=r+slop/width&&p.y>=t-slop/height&&p.y<=bt+slop/height;}
   if(shape.type==='highlight'&&shape.role==='region'&&shape.points.length>=3){
     let inside=false;
     for(let i=0,j=shape.points.length-1;i<shape.points.length;j=i++){
@@ -84,5 +86,6 @@ export function hitVisualShape(shapes,p,width,height,tolerance=10){
     if(inside)return true;
   }
   return shape.points.some((a,i)=>i&&distance(p,shape.points[i-1],a)<=tolerance);
- })||null;
+ });
+ return pick(0)||pick(tolerance)||null;
 }

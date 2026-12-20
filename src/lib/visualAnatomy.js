@@ -35,6 +35,7 @@ export function visualArea(shape={}){
  if(/toe/.test(text))return {key:'toes',label:'Toes',region:'Toes',color:'#6ee7b7',aspects:['Position','Color','Angle']};
  return VISUAL_AREAS.find(a=>a.key===(/skin|color|colour|hue/.test(text)?'skin':'other'));
 }
+export const defaultRegionTool=key=>['abdomen','pelvis'].includes(key)?'rectangle':'ellipse';
 export const isVisualRegion=shape=>shape.role==='region';
 export function upsertVisualRegion(shapes,shape){
  if(!isVisualRegion(shape))return [...shapes,shape];

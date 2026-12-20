@@ -1,5 +1,5 @@
 import {loadVisualImage,sameVisualCamera} from './visualEventAnnotation.js';
-import {VISUAL_AREAS,visualCameraAreas,visualCameraScope,visualShapeBounds,isVisualRegion} from './visualAnatomy.js';
+import {defaultRegionTool,VISUAL_AREAS,visualCameraAreas,visualCameraScope,visualShapeBounds,isVisualRegion} from './visualAnatomy.js';
 
 // Ask for pixel coordinates on exactly the JPEG supplied to the model.
 function grid(ctx,w,h){
@@ -200,7 +200,7 @@ export async function requestVisualLandmarks(draft,invoke,baseline=null,onPartia
       if(proposed.detail)shape.detail=proposed.detail;
       if(shape.area_key==='skin'&&shape.detail)shape.label=shape.detail;
       if(points[1].x<=points[0].x||points[1].y<=points[0].y)continue;
-      if(traceFeet){
+      if(traceFeet&&!/-(foot|toes)$/.test(shape.area_key)){
         const outline=rows.find(s=>s.area_key===shape.area_key)?.outline;
         const ellipse={...shape,points};
         if(!Array.isArray(outline)||outline.length<5||outline.length>32){verified.push(ellipse);continue;}
@@ -286,7 +286,7 @@ export function landmarkShapes(rows,areas,width,height){
     const area=areas.find(a=>a.key===area_key);
     if(!area||shapes.some(s=>s.area_key===area_key)||![x1,y1,x2,y2].every(Number.isFinite))continue;
     if(x1<0||y1<0||x2>width||y2>height||x2-x1<4||y2-y1<4)continue;
-    shapes.push({id:crypto.randomUUID(),role:'region',type:'ellipse',area_key,label:area.label,aspect:area.region,color:area.color,
+    shapes.push({id:crypto.randomUUID(),role:'region',type:defaultRegionTool(area_key),area_key,label:area.label,aspect:area.region,color:area.color,
       source:'ai_suggestion',detail:typeof row.detail==='string'?row.detail.slice(0,160):'',points:[{x:x1/width,y:y1/height},{x:x2/width,y:y2/height}]});
   }
   return shapes;
