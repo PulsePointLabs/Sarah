@@ -92,7 +92,8 @@ async function locate(invoke,{response_json_schema,...payload}){
       // Some vision replies put ">" between a numeric box key and its value.
       // Repair that separator only. All coordinates still pass bounds checks.
       const json=reply.trim().replace(/^```(?:json)?\s*|\s*```$/gi,'');
-      return JSON.parse(json.replace(/"(box|x1|y1|x2|y2|x|y)"\s*>\s*(?=\[|-?\d)/g,'"$1":'));
+      const object=json.slice(json.indexOf('{'),json.lastIndexOf('}')+1);
+      return JSON.parse(object.replace(/"(box|x1|y1|x2|y2|x|y)"\s*>\s*(?=\[|-?\d)/g,'"$1":'));
     }catch(error){
       if(attempt||!(error instanceof SyntaxError)&&!/malformed JSON|cut off|unexpected token/i.test(error.message))throw error;
     }
@@ -102,22 +103,46 @@ export async function requestVisualLandmarks(draft,invoke,baseline=null){
   const areas=visualCameraAreas(draft.camera).filter(a=>a.key!=='other');
   const hands=areas.filter(a=>a.key.endsWith('-hand'));
   const candidates=areas.filter(a=>!hands.includes(a));
-  if(hands.length)candidates.push(...VISUAL_AREAS.filter(a=>a.key.startsWith('hand-')));
+  const mainView=['main','composite'].includes(draft.camera.key);
+  if(hands.length&&!mainView)candidates.push(...VISUAL_AREAS.filter(a=>a.key.startsWith('hand-')));
   if(!candidates.length)return [];
-  const image=await loadVisualImage(draft.frame);
+  const original=await loadVisualImage(draft.frame);
+  let image=original,turn=0;
+  if(mainView){
+    const preview=document.createElement('canvas');
+    preview.width=640;preview.height=Math.max(1,Math.round(640*original.height/original.width));
+    preview.getContext('2d').drawImage(original,0,0,preview.width,preview.height);
+    const scene=await locate(invoke,{foreground:true,model:'claude_sonnet_4_6',temperature:0,max_tokens:220,max_images:1,
+      images:[{filename:'camera-orientation.jpg',media_type:'image/jpeg',data:preview.toDataURL('image/jpeg',.85).split(',')[1]}],
+      prompt:'Orient the dominant body in the main photograph. Ignore all inset video and telemetry. In which image direction does the body extend from hips toward the chest/head? A sideways body can have the head beyond the right or left edge. Use unknown if unclear.',
+      response_json_schema:{type:'object',properties:{headward:{enum:['left','right','top','bottom','unknown'],type:'string'}},required:['headward']}});
+    turn=({right:-1,left:1,bottom:2})[scene?.headward]||0;
+    if(turn){
+      image=document.createElement('canvas');
+      image.width=Math.abs(turn)===1?original.height:original.width;
+      image.height=Math.abs(turn)===1?original.width:original.height;
+      const ctx=image.getContext('2d');
+      ctx.translate(image.width/2,image.height/2);ctx.rotate(turn*Math.PI/2);
+      ctx.drawImage(original,-original.width/2,-original.height/2);
+    }
+  }
   const scale=Math.min(1,1568/Math.max(image.width,image.height));
   const canvas=document.createElement('canvas');
   canvas.width=Math.max(1,Math.round(image.width*scale));canvas.height=Math.max(1,Math.round(image.height*scale));
   canvas.getContext('2d').drawImage(image,0,0,canvas.width,canvas.height);
   grid(canvas.getContext('2d'),canvas.width,canvas.height);
-  const hints=baseline&&sameVisualCamera(draft.camera,baseline.camera)?baseline.shapes.filter(isVisualRegion).map(s=>({area:s.area_key,bounds:visualShapeBounds(s)})):[];
-  const tracked=hints.length?(await createLandmarkTracker(baseline))(image)
+  const originalHints=baseline&&sameVisualCamera(draft.camera,baseline.camera)?baseline.shapes.filter(isVisualRegion).map(s=>({area:s.area_key,bounds:visualShapeBounds(s)})):[];
+  const hints=originalHints.map(({area,bounds})=>{
+    const [a,b]=rotateBox([{x:bounds.left,y:bounds.top},{x:bounds.right,y:bounds.bottom}],turn);
+    return {area,bounds:{left:a.x,top:a.y,right:b.x,bottom:b.y}};
+  });
+  const tracked=hints.length?(await createLandmarkTracker(baseline))(original)
     .filter(s=>candidates.some(a=>a.key===s.area_key)&&!/^hand-[12]$/.test(s.area_key))
     .map(s=>({...s,id:crypto.randomUUID(),source:'ai_suggestion'})):[];
   const trackedKeys=new Set(tracked.map(s=>s.area_key));
   const result=await locate(invoke,{foreground:true,model:'claude_sonnet_4_6',temperature:0,max_tokens:1400,max_images:1,
     images:[{filename:'event-frame.jpg',media_type:'image/jpeg',data:canvas.toDataURL('image/jpeg',.85).split(',')[1]}],
-    prompt:[visualCameraScope(draft.camera),draft.camera.key==='lower_body'?'In this foot-end view the person faces the lens: viewer left is anatomical right. Only propose a knee or thigh when the actual joint or upper leg is identifiable. A cut-off lower leg at the upper edge does not establish either.':'',hints.length?'Prior human-approved regions in normalized coordinates, search hints only. Re-identify on current pixels: '+JSON.stringify(hints):'','Locate clearly identifiable visible anatomical landmarks for a human to check. For hands use hand-1 then hand-2 in image order. Never infer anatomical hand side. For other paired limbs require visible continuity to establish anatomical side; skip if uncertain. Omit hidden or ambiguous structures. Empty results are valid. Do not infer anatomy from camera names. Draw tight bounds around visible pixels only. Do not guess behind hands or devices.',
+    prompt:[visualCameraScope(draft.camera),draft.camera.key==='lower_body'?'In this foot-end view the person faces the lens: viewer left is anatomical right. Only propose a knee or thigh when the actual joint or upper leg is identifiable. A cut-off lower leg at the upper edge does not establish either.':'',hints.length?'Prior human-approved regions in normalized coordinates, search hints only. Re-identify on current pixels: '+JSON.stringify(hints):'',mainView?'Prioritize visible shaft and glans together, scrotum separately, and abdominal wall above the groin. Keep the abdominal wall on the torso side of the inguinal crease. Exclude inset video, hands and telemetry. A thigh outline must follow the leg toward its knee, never surround genital anatomy.':'','Locate clearly identifiable visible anatomical landmarks for a human to check. For hands, only propose them if listed among allowed keys. Never infer anatomical hand side. For other paired limbs require visible continuity to establish anatomical side; skip if uncertain. Omit hidden or ambiguous structures. Empty results are valid. Do not infer anatomy from camera names. Draw tight bounds around visible pixels only. Do not guess behind hands or devices.',
       'Use skin only for one clearly localized focal skin feature, for example a visible raised spot. Describe its appearance without diagnosing it. Return one object per visible area with area_key and box, an array of exactly four integers [left,top,right,bottom]. Include a short detail only for a focal skin finding. Use the ruler numbers on the top and left edges of this '+canvas.width+' by '+canvas.height+' image. Allowed area keys: '+candidates.map(a=>a.key).join(', ')].join('\n'),
     response_json_schema:{type:'object',properties:{landmarks:{type:'array',items:{type:'object',properties:{
       area_key:{type:'string',enum:candidates.map(a=>a.key)},detail:{type:'string'},box:{type:'array',items:{type:'integer'},minItems:4,maxItems:4}},required:['area_key','box']}}},required:['landmarks']}});
@@ -185,7 +210,14 @@ export async function requestVisualLandmarks(draft,invoke,baseline=null){
       }else verified.push({...shape,points});
     }
   }
-  return verified;
+  return verified.map(s=>tracked.includes(s)||!turn?s:{...s,points:rotateBox(s.points,-turn)});
+}
+
+function rotateBox(points,turn){
+  const rotated=points.map(({x,y})=>turn===1?{x:1-y,y:x}:turn===-1?{x:y,y:1-x}:Math.abs(turn)===2?{x:1-x,y:1-y}:{x,y});
+  if(rotated.length!==2)return rotated;
+  const [a,b]=rotated;
+  return [{x:Math.min(a.x,b.x),y:Math.min(a.y,b.y)},{x:Math.max(a.x,b.x),y:Math.max(a.y,b.y)}];
 }
 export function landmarkShapes(rows,areas,width,height){
   const shapes=[];
