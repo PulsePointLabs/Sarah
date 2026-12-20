@@ -1,7 +1,7 @@
 export const BUILD_INFO = {
   "appName": "Sarah",
-  "version": "0.1.334",
-  "commit": "cdc57ad",
-  "commitMessage": "Ground frame reviews in visible anatomy and repair review, landmark and dictation workflows",
-  "builtAt": "2026-12-12T04:42:32.185Z"
+  "version": "0.1.335",
+  "commit": "2c98de4",
+  "commitMessage": "Follow approved camera landmarks in Video Sync and refine proposals on gridded close-ups",
+  "builtAt": "2026-12-20T02:28:48.544Z"
 };
