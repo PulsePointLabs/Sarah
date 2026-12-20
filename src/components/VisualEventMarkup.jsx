@@ -1,4 +1,4 @@
-import {requestVisualLandmarks} from '../lib/visualLandmarks.js';
+import {createLandmarkTracker,requestVisualLandmarks} from '../lib/visualLandmarks.js';
 import {visualShapeBounds,visualCameraAreas,VISUAL_AREAS,visualArea,isVisualRegion,upsertVisualRegion,normalizeVisualRegions,visualAreaGroups,resizeVisualShape,visualResizeHit,VISUAL_TOOL_KEYS,visualMeasurementLabel} from '../lib/visualAnatomy.js';
 import {visualToolGuide,readableVisualMetric,visualNeighbors,visualCropBox,retainLegacyVisualReview,VISUAL_ASPECTS,visibleFindingText,moveVisualShape,hitVisualShape} from '../lib/visualMarkupPresentation.js';
 import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
@@ -62,13 +62,67 @@ export function VisualEventSummary({annotation,onOpen,compact=false}) {
   </div>;
 }
 
-export function VisualVideoOverlay({annotation:allAnnotations,frameTimeS,feedKey,camera,view={zoom:1,x:0,y:0}}) {
-  const annotation=selectVisualAnnotationView(allAnnotations,feedKey);
-  if(!annotation?.shapes?.length||annotation.camera?.key!==feedKey||Math.abs(Number(frameTimeS)-Number(annotation.frame.session_time_s))>.75)return null;
-  if(camera&&!sameVisualCamera(annotation.camera,camera))return null;
+// Follow approved regions against the original camera pixels so an occlusion
+// cannot become a new reference. Persisted measurements stay on their frame.
+function FollowingMarks({annotation,view,src}){
+  const host=useRef(null);
+  const [match,setMatch]=useState(null);
+  useEffect(()=>{
+    const video=host.current.parentElement.querySelector('video');
+    if(!video)return;
+    let active=true,sampler=null,timer=null,previous=-Infinity;
+    const clear=()=>{previous=-Infinity;if(active)setMatch(null);};
+    const sampleFrom=createLandmarkTracker(annotation);
+    let track=null;
+    const sample=()=>{
+      if(!active||!track||video.seeking||video.readyState<2)return;
+      const time=video.currentTime,reset=Math.abs(time-previous)>1;
+      if(time===previous)return;
+      if(time+.04<annotation.frame.video_time_s){clear();return;}
+      let source=video;
+      if(sampler){
+        if(!sampler.videoWidth||sampler.seeking)return;
+        if(Math.abs(sampler.currentTime-time)>.12){setMatch(null);sampler.currentTime=time;return;}
+        source=sampler;
+      }
+      try{
+        const shapes=track(source,reset);
+        previous=time;
+        setMatch({annotation,shapes});
+      }catch(error){
+        clear();
+        if(error.name==='SecurityError'&&!sampler){
+          sampler=document.createElement('video');sampler.crossOrigin='anonymous';
+          sampler.muted=true;sampler.preload='auto';sampler.onseeked=sample;
+          sampler.src=video.currentSrc||src;
+        }
+      }
+    };
+    sampleFrom.then(fn=>{if(active){track=fn;sample();timer=setInterval(sample,200);}}).catch(clear);
+    video.addEventListener('seeking',clear);video.addEventListener('seeked',sample);
+    video.addEventListener('emptied',clear);
+    return ()=>{active=false;clearInterval(timer);video.removeEventListener('seeking',clear);
+      video.removeEventListener('seeked',sample);video.removeEventListener('emptied',clear);
+      if(sampler){sampler.onseeked=null;sampler.removeAttribute('src');sampler.load();}
+    };
+  },[annotation,src]);
+  return <><span ref={host} hidden/>{match?.annotation===annotation&&match.shapes.length>0&&<MarkOverlay annotation={annotation} shapes={match.shapes} view={view}/>}</>;
+}
+
+export function VisualVideoOverlay({annotation:allAnnotations,baselines=[],frameTimeS,feedKey,camera,src,view={zoom:1,x:0,y:0}}){
+  const selected=useMemo(()=>selectVisualAnnotationView(allAnnotations,feedKey),[allAnnotations,feedKey]);
+  const nearSelected=selected&&sameVisualCamera(selected.camera,camera)&&Math.abs(frameTimeS-selected.frame.session_time_s)<=.75;
+  const baseline=baselines.find(a=>a.frame.session_time_s<=frameTimeS&&sameVisualCamera(a.camera,camera));
+  const anchor=nearSelected?selected:baseline;
+  if(!anchor?.shapes?.length)return null;
+  if(anchor.landmark_baseline&&Math.abs(frameTimeS-anchor.frame.session_time_s)>.04)
+    return <FollowingMarks annotation={anchor} view={view} src={src}/>;
+  return <MarkOverlay annotation={anchor} shapes={anchor.shapes} view={view}/>;
+}
+function MarkOverlay({annotation,shapes,view}){
   const {width,height}=annotation.frame;
   return <svg aria-label="Selected event visual markings" className="visual-event-video-overlay" viewBox={`0 0 ${width} ${height}`} style={{transform:`translate(${view.x}%, ${view.y}%) scale(${view.zoom})`,transformOrigin:'center'}}>
-    {annotation.shapes.map((shape,index)=>{
+    {shapes.map((shape,index)=>{
       const ps=shape.points.map(p=>({x:p.x*width,y:p.y*height}));if(!ps.length)return null;
       const color=shape.color||'#22d3ee',a=ps[0],b=ps[1]||a;
       const box={x:Math.min(a.x,b.x),y:Math.min(a.y,b.y),width:Math.abs(b.x-a.x),height:Math.abs(b.y-a.y)};
@@ -187,6 +241,30 @@ export default function VisualEventMarkup({initial,frame,camera,events=[],eventI
     }catch(e){setError(e.message||'Could not save visual markings.');}finally{setBusy(false);}
   };
   const baseline=references.filter(e=>e.visual_annotation.landmark_baseline&&e.time_s<=draft.frame.session_time_s).at(-1)?.visual_annotation;
+  const matchedFrames=useRef(new WeakSet());
+  useEffect(()=>{
+    if(!ready||!baseline||busy||draft.shapes.length||matchedFrames.current.has(draft.frame))return;
+    let active=true;
+    const frame=draft.frame,panel=dialog.current;
+    // Give a manual edit priority if it starts while the reference image decodes.
+    const cancel=()=>{active=false;matchedFrames.current.add(frame);};
+    panel?.addEventListener('pointerdown',cancel,true);
+    panel?.addEventListener('keydown',cancel,true);
+    Promise.all([createLandmarkTracker(baseline),loadVisualImage(frame)]).then(([match,image])=>{
+      if(!active)return;
+      matchedFrames.current.add(frame);
+      const shapes=match(image).map(shape=>({...shape,id:newId(),source:'baseline_match'}));
+      if(!shapes.length)return;
+      setDraft(prev=>prev.frame===frame&&!prev.shapes.length?{...prev,shapes}:prev);
+      setTool('select');setSelected(shapes[0].id);
+      setSuggestionStatus(shapes.length+' matched from your baseline. Adjust or accept.');
+    }).catch(()=>{if(active)matchedFrames.current.add(frame);});
+    return ()=>{
+      active=false;
+      panel?.removeEventListener('pointerdown',cancel,true);
+      panel?.removeEventListener('keydown',cancel,true);
+    };
+  },[ready,baseline,busy,draft.frame,draft.shapes.length]);
   const suggest=async()=>{
     if(busy||!ready||drawing||moving)return;
     setBusy(true);setSuggesting(true);setError('');setSuggestionStatus('');
@@ -260,7 +338,7 @@ export default function VisualEventMarkup({initial,frame,camera,events=[],eventI
         <details className="visual-camera-context"><summary>Camera context (optional)</summary><label>Camera position<input value={draft.camera_context?.position||''} placeholder="For example: overhead, fixed mount" onChange={e=>setDraft(p=>({...p,camera_context:{...p.camera_context,position:e.target.value}}))}/></label><label>Approximate camera distance<input value={draft.camera_context?.distance||''} placeholder="For example: 80 cm" onChange={e=>setDraft(p=>({...p,camera_context:{...p.camera_context,distance:e.target.value}}))}/></label>{onRecapture&&<button type="button" disabled={busy} onClick={recapture}>Refresh frame at {visualClock(draft.frame.session_time_s)}</button>}</details>{(tool==='scale'||draft.calibration)&&<fieldset><legend>Optional known scale</legend><p>Use a ruler or object of known size in the same plane. Otherwise skip this tool.</p><label>Known length<input disabled={busy} aria-label="Known scale length" type="number" min="0.001" step="any" value={scaleValue} onChange={event=>{setScaleValue(event.target.value);setDraft(previous=>({...previous,calibration:previous.calibration?{...previous.calibration,length:event.target.value}:null}));}}/></label><label>Units<select disabled={busy} aria-label="Scale units" value={scaleUnit} onChange={event=>{setScaleUnit(event.target.value);setDraft(previous=>({...previous,calibration:previous.calibration?{...previous.calibration,unit:event.target.value}:null}));}}><option>cm</option><option>mm</option><option>in</option></select></label><p role="status">{draft.calibration&&Number(scaleValue)>0?`Scale ready: ${scaleValue} ${scaleUnit}`:'Click two endpoints, then enter the length between them.'}</p>{draft.calibration&&<button type="button" onClick={()=>remove(draft.calibration.shape_id)}>Remove scale</button>}</fieldset>}
         </details><section hidden={!draft.shapes.length} className="visual-control-card"><h3>Marks &amp; measurements</h3>
         <div className="visual-markup-list" aria-label="Visual marks">{draft.shapes.map((shape,i)=><div key={shape.id}><button type="button" aria-pressed={selected===shape.id} onClick={()=>{chooseArea(visualArea(shape).key);setSelected(shape.id);changeTool('select');}}><MarkThumbnail annotation={draft} shape={shape}/><span>{shape.label}{!isVisualRegion(shape)&&<small>{readableVisualMetric(shape)}</small>}</span></button><button type="button" aria-label={`Delete mark ${i+1}`} onClick={()=>remove(shape.id)}>×</button></div>)}</div>
-        {draft.shapes.some(isVisualRegion)&&<label className="baseline-check"><input type="checkbox" checked={!!draft.landmark_baseline} onChange={e=>{const checked=e.target.checked;setDraft(prev=>({...prev,landmark_baseline:checked}));}}/> Use these regions as this camera’s baseline</label>}
+        {draft.shapes.some(isVisualRegion)&&<label className="baseline-check"><input type="checkbox" checked={!!draft.landmark_baseline} onChange={e=>{const checked=e.target.checked;setDraft(prev=>({...prev,landmark_baseline:checked}));}}/> Use these regions as this camera’s baseline and follow them in playback</label>}
         {selectedShape?.source==='ai_suggestion'&&<label>Landmark<select aria-label="Suggested landmark identity" value={selectedShape.area_key} disabled={busy} onChange={e=>{
           const identity=VISUAL_AREAS.find(a=>a.key===e.target.value);
           if(identity)setDraft(prev=>({...prev,shapes:prev.shapes.map(s=>s.id===selected?{...s,suggested_area_key:s.suggested_area_key||s.area_key,area_key:identity.key,label:identity.label,aspect:identity.region,color:identity.color}:s)}));

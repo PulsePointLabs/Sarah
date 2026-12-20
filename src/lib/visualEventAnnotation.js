@@ -128,7 +128,7 @@ export function visualMetricLines(annotation) {
 // No seek and no timestamp rounding: pixels are frozen before any dialog work.
 export function capturePresentedVisualFrame(video,camera,mediaTime=video?.currentTime){
  if(!video||video.seeking||video.readyState<2||!video.videoWidth)throw Error('The displayed frame is not ready. Wait for buffering to finish.');
- const ratio=Math.min(1,1280/video.videoWidth,1280/video.videoHeight),canvas=document.createElement('canvas');
+ const ratio=Math.min(1,1568/video.videoWidth,1568/video.videoHeight),canvas=document.createElement('canvas');
  canvas.width=Math.round(video.videoWidth*ratio);canvas.height=Math.round(video.videoHeight*ratio);canvas.getContext('2d').drawImage(video,0,0,canvas.width,canvas.height);
  return {capture_id:globalThis.crypto?.randomUUID?.()||String(Date.now()),requested_session_time_s:mediaTime+(Number(camera.timelineOffsetSeconds)||0),frame_evidence_version:2,capture_method:'presented-frame',width:canvas.width,height:canvas.height,source_width:video.videoWidth,source_height:video.videoHeight,video_time_s:mediaTime,session_time_s:mediaTime+(Number(camera.timelineOffsetSeconds)||0),data_url:canvas.toDataURL('image/jpeg',.9)};
 }

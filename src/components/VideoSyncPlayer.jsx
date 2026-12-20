@@ -976,6 +976,10 @@ export default function VideoSyncPlayer({
 
   // Local mutable events list
   const [events, setEvents] = useState(session.event_timeline || []);
+  const playbackBaselines=useMemo(()=>events.flatMap(event=>{
+    const annotation=event.visual_annotation;
+    return annotation?[annotation,...(annotation.alternate_views||[])].filter(a=>a.landmark_baseline&&a.shapes?.length):[];
+  }).sort((a,b)=>b.frame.session_time_s-a.frame.session_time_s),[events]);
   const [clearingEventAnnotations, setClearingEventAnnotations] = useState(false);
   const [clearEventError, setClearEventError] = useState("");
   const annotationDraftFeedRef = useRef(null),annotationAnchorRef=useRef(null),lastPresentedFrameRef=useRef(null);
@@ -2988,7 +2992,7 @@ export default function VideoSyncPlayer({
 
             <div className={`relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-black ${videoOnly ? "" : "rounded-xl border border-white/10"}`}>
               {videoOnly&&<button type="button" onClick={()=>setPlaybackControlsRevealed(value=>!value)} aria-pressed={playbackControlsRevealed} className="review-playback-reveal absolute bottom-2 right-2 z-50 rounded border border-white/30 bg-black/70 px-3 py-1 text-sm text-white">Playback controls</button>}
-              <StackedVideoViews annotation={events[activeEventIdx]?.visual_annotation} frameTimeS={playheadS} onPlaybackClick={event=>{const now=Date.now(),old=reviewTap.current,count=now-old.at<450&&Math.hypot(event.clientX-old.x,event.clientY-old.y)<36?old.count+1:1;reviewTap.current={at:now,count,x:event.clientX,y:event.clientY};if(count>=3){event.preventDefault();event.stopPropagation();reviewTap.current.count=0;setVideoControlsHidden(false);setTelemetryFocus(false);setPlaybackControlsRevealed(true);}else if(videoOnly||telemetryFocus)setPlaybackControlsRevealed(value=>!value);}} cleanVideo={videoOnly} layout={cameraLayout} master={{...videoFeeds[activeFeedKey],key:activeFeedKey,label:videoFeeds[activeFeedKey]?.label || 'Master camera',src:videoFeeds[activeFeedKey]?.src || videoSrc}}
+              <StackedVideoViews baselines={playbackBaselines} annotation={events[activeEventIdx]?.visual_annotation} frameTimeS={playheadS} onPlaybackClick={event=>{const now=Date.now(),old=reviewTap.current,count=now-old.at<450&&Math.hypot(event.clientX-old.x,event.clientY-old.y)<36?old.count+1:1;reviewTap.current={at:now,count,x:event.clientX,y:event.clientY};if(count>=3){event.preventDefault();event.stopPropagation();reviewTap.current.count=0;setVideoControlsHidden(false);setTelemetryFocus(false);setPlaybackControlsRevealed(true);}else if(videoOnly||telemetryFocus)setPlaybackControlsRevealed(value=>!value);}} cleanVideo={videoOnly} layout={cameraLayout} master={{...videoFeeds[activeFeedKey],key:activeFeedKey,label:videoFeeds[activeFeedKey]?.label || 'Master camera',src:videoFeeds[activeFeedKey]?.src || videoSrc}}
                 secondary={secondAngleKey!==activeFeedKey?loadedFeeds.find(f=>f.key===secondAngleKey):null}
                 masterRef={videoRef} secondaryRefs={videoFeedRefs} views={feedViews} selected={selectedViewKey}
                 onSelect={selectView} onReady={handleSecondaryReady}
@@ -3569,7 +3573,7 @@ export default function VideoSyncPlayer({
                         else selectMasterFeed(feed.key);
                       }}
                     />
-                    <VisualVideoOverlay annotation={events[activeEventIdx]?.visual_annotation} frameTimeS={playheadS} feedKey={feed.key} camera={{key:feed.key,path:feed.localPath,fingerprint:feed.fingerprint,source_name:feed.fileName||feed.label||feed.key}} view={isMaster?videoView:undefined}/>
+                    <VisualVideoOverlay baselines={playbackBaselines} src={feed.src} annotation={events[activeEventIdx]?.visual_annotation} frameTimeS={playheadS} feedKey={feed.key} camera={{key:feed.key,path:feed.localPath,fingerprint:feed.fingerprint,source_name:feed.fileName||feed.label||feed.key}} view={isMaster?videoView:undefined}/>
                     {isMaster && videoView.zoom > 1 && <button type="button" onClick={()=>updateVideoView('reset')} className="absolute right-2 top-2 rounded bg-black/75 px-2 py-1 text-xs text-white">{Math.round(videoView.zoom*100)}% · Arrows pan · Reset zoom</button>}
                     <div className="pointer-events-none absolute left-2 top-2 flex items-center gap-1 rounded bg-black/65 px-2 py-1 text-[10px] font-medium text-white">
                       {feed.label}
