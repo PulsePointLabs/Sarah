@@ -249,6 +249,20 @@ export async function requestVisualLandmarks(draft,invoke,baseline=null,onPartia
       }
     }
   }
+  const scrotum=verified.find(s=>s.area_key==='scrotum'),shaft=verified.find(s=>s.area_key==='penis');
+  if(mainView&&scrotum&&shaft&&!tracked.includes(scrotum)){
+    // Check the skin boundary alongside the shaft root in the original camera orientation.
+    const originalPoints=s=>tracked.includes(s)?s.points:rotateBox(s.points,-turn);
+    const region=visualShapeBounds({points:[...originalPoints(scrotum),...originalPoints(shaft)]});
+    const margin=.08,x=Math.max(0,region.left-margin),y=Math.max(0,region.top-margin);
+    const w=Math.min(1,region.right+margin)-x,h=Math.min(1,region.bottom+margin)-y;
+    const crop=document.createElement('canvas'),scale=768/Math.max(w*original.width,h*original.height);
+    crop.width=Math.round(w*original.width*scale);crop.height=Math.round(h*original.height*scale);
+    const ctx=crop.getContext('2d');ctx.drawImage(original,x*original.width,y*original.height,w*original.width,h*original.height,0,0,crop.width,crop.height);grid(ctx,crop.width,crop.height);
+    const checked=await locate(invoke,{foreground:true,model:'claude_sonnet_4_6',temperature:0,max_tokens:500,images:[{filename:'shaft-root-closeup.jpg',media_type:'image/jpeg',data:crop.toDataURL('image/jpeg',.92).split(',')[1]}],prompt:'Locate only the visibly exposed scrotal sac in this unrotated close-up. Follow the actual wrinkles and contour at the shaft root. Exclude thigh, hand, shaft, clear device and background. Bound the visible scrotal skin tightly on all sides. Read grid coordinates on this '+crop.width+' by '+crop.height+' image. Return box [left,top,right,bottom] or null if not identifiable.',response_json_schema:{type:'object',properties:{box:{type:['array','null'],items:{type:'integer'}}},required:['box']}});
+    const [localized]=landmarkShapes([{area_key:'scrotum',box:checked?.box}],candidates,crop.width,crop.height);
+    if(localized)scrotum.points=rotateBox(localized.points.map(p=>({x:x+p.x*w,y:y+p.y*h})),turn);
+  }
   } catch(error){
     if(!verified.length)throw error;
     onPartial();
