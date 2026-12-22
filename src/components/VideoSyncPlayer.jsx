@@ -1,3 +1,4 @@
+import {hasPlaybackRegions} from '../lib/visualEventAnnotation.js';
 import ReviewEpisodeStatus from './ReviewEpisodeStatus.jsx';
 import {visibleFindingText} from '../lib/visualMarkupPresentation.js';
 import {reviewMarkedFrame} from '../lib/visualMarkedReview.js';
@@ -978,7 +979,7 @@ export default function VideoSyncPlayer({
   const [events, setEvents] = useState(session.event_timeline || []);
   const playbackBaselines=useMemo(()=>events.flatMap(event=>{
     const annotation=event.visual_annotation;
-    return annotation?[annotation,...(annotation.alternate_views||[])].filter(a=>a.landmark_baseline&&a.shapes?.length):[];
+    return annotation?[annotation,...(annotation.alternate_views||[])].filter(hasPlaybackRegions):[];
   }).sort((a,b)=>b.frame.session_time_s-a.frame.session_time_s),[events]);
   const [clearingEventAnnotations, setClearingEventAnnotations] = useState(false);
   const [clearEventError, setClearEventError] = useState("");

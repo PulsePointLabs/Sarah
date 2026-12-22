@@ -162,32 +162,35 @@ export async function requestVisualLandmarks(draft,invoke,baseline=null,onPartia
     const batch=list.slice(start,start+4);
     const images=[];
     const boxes=batch.map(s=>{
-      const crop=document.createElement('canvas');crop.width=tile;crop.height=tile;
+      const crop=document.createElement('canvas');
       const ctx=crop.getContext('2d');
       const [a,b]=s.points;
       const shortSide=Math.min(image.width,image.height);
-      const side=Math.min(shortSide,Math.max(shortSide*.30,2.4*Math.max((b.x-a.x)*image.width,(b.y-a.y)*image.height)));
-      const w=side/image.width,h=side/image.height;
+      const side=Math.max(shortSide*.30,2.4*Math.max((b.x-a.x)*image.width,(b.y-a.y)*image.height));
+      const w=Math.min(1,side/image.width),h=Math.min(1,side/image.height);
       const x=Math.max(0,Math.min(1-w,(a.x+b.x-w)/2));
       const y=Math.max(0,Math.min(1-h,(a.y+b.y-h)/2));
+      crop.width=Math.max(1,Math.round(tile*w*image.width/side));crop.height=Math.max(1,Math.round(tile*h*image.height/side));
       ctx.fillStyle='#13202a';ctx.fillRect(0,0,tile,tile);
-      ctx.drawImage(image,x*image.width,y*image.height,w*image.width,h*image.height,0,0,tile,tile);
-      grid(ctx,tile,tile);
+      ctx.drawImage(image,x*image.width,y*image.height,w*image.width,h*image.height,0,0,crop.width,crop.height);
+      grid(ctx,crop.width,crop.height);
       images.push({filename:`verify-${s.area_key}.jpg`,media_type:'image/jpeg',data:crop.toDataURL('image/jpeg',.92).split(',')[1]});
-      const guess=[(a.x-x)/w,(a.y-y)/h,(b.x-x)/w,(b.y-y)/h].map(v=>Math.round(v*tile));
-      return {x,y,w,h,guess};
+      const guess=[(a.x-x)/w,(a.y-y)/h,(b.x-x)/w,(b.y-y)/h].map((v,i)=>Math.round(v*(i%2?crop.height:crop.width)));
+      return {x,y,w,h,guess,width:crop.width,height:crop.height};
     });
     const traceFeet=draft.camera.key==='lower_body'||draft.camera.role==='feet';
     const vertex={type:'object',properties:{x:{type:'number'},y:{type:'number'}},required:['x','y']};
     const checked=await locate(invoke,{foreground:true,model:'claude_sonnet_4_6',temperature:0,max_tokens:traceFeet?2200:700,
       images,max_images:images.length,
       response_json_schema:{type:'object',properties:{landmarks:{type:'array',items:{type:'object',properties:{i:{type:'integer',minimum:1,maximum:batch.length},...(traceFeet?{outline:{type:'array',items:vertex}}:{}),x1:{type:'number'},y1:{type:'number'},x2:{type:'number'},y2:{type:'number'}},required:['i','x1','y1','x2','y2']}}},required:['landmarks']},
-      prompt:visualCameraScope(draft.camera)+` Images in order: ${batch.map((s,i)=>`image i=${i+1}: ${s.area_key}, ${s.detail||''}, approximate crop-local bounds [${boxes[i].guess}]`).join('; ')}. Return the image index i with its result. The approximate bounds identify the intended instance when neighboring regions look similar. For a whole foot include the heel through the toe tips. For toes include only the digits. Each image is exactly 768 x 768. Its coordinate origin is the upper left corner. `+'Independently inspect each crop. Only return a box if the named structure is clearly present, including enough of it to outline. Drop misses, furniture, ambiguous anatomy and unusably clipped regions. Tighten to its visible edges. Each tile uses LOCAL pixel coordinates 0..768 from its own top left. Black padding is not anatomy. Do not return whole-sheet coordinates.'+(traceFeet?' Trace the visible silhouette of each named region with 8–12 ordered LOCAL outline vertices along its perimeter. Follow toe tips, heel and sides. Exclude the table, floor and adjacent limb. For a toe group exclude the sole. Omit any region whose boundary you cannot locate.':'')});
+      prompt:visualCameraScope(draft.camera)+` Images in order: ${batch.map((s,i)=>`image i=${i+1}: ${s.area_key}, ${s.detail||''}, ${boxes[i].width} x ${boxes[i].height} pixels, approximate crop-local bounds [${boxes[i].guess}]`).join('; ')}. Return the image index i with its result. The approximate bounds identify the intended instance when neighboring regions look similar. For a whole foot include the heel through the toe tips. For toes include only the digits. Its coordinate origin is the upper left corner. `+'Independently inspect each crop. Only return a box if the named structure is clearly present, including enough of it to outline. Drop misses, furniture, ambiguous anatomy and unusably clipped regions. Tighten to its visible edges. Each tile uses LOCAL pixel coordinates from its own top left. Black padding is not anatomy. Do not return whole-sheet coordinates.'+(traceFeet?' Trace the visible silhouette of each named region with 8–12 ordered LOCAL outline vertices along its perimeter. Follow toe tips, heel and sides. Exclude the table, floor and adjacent limb. For a toe group exclude the sole. Omit any region whose boundary you cannot locate.':'')});
     if(!Array.isArray(checked?.landmarks))throw Error('Could not verify the proposed landmarks.');
     const rows=checked.landmarks.filter(row=>Number.isInteger(row?.i)&&batch[row.i-1]).map(row=>({...row,area_key:batch[row.i-1].area_key}));
-    for(const shape of landmarkShapes(rows,batch.map(s=>candidates.find(a=>a.key===s.area_key)),tile,tile)){
-      const box=boxes[batch.findIndex(s=>s.area_key===shape.area_key)];
-      const pixels=shape.points.map(p=>({x:p.x*tile,y:p.y*tile}));
+    for(const row of rows){
+      const box=boxes[row.i-1];
+      const [shape]=landmarkShapes([row],candidates,box.width,box.height);
+      if(!shape||verified.some(s=>s.area_key===shape.area_key))continue;
+      const pixels=shape.points.map(p=>({x:p.x*box.width,y:p.y*box.height}));
       const [lo,hi]=pixels;
       const points=shape.points.map(p=>({x:box.x+box.w*p.x,y:box.y+box.h*p.y}));
       const proposed=batch.find(s=>s.area_key===shape.area_key);
@@ -204,16 +207,16 @@ export async function requestVisualLandmarks(draft,invoke,baseline=null,onPartia
         const outline=rows.find(s=>s.area_key===shape.area_key)?.outline;
         const ellipse={...shape,points};
         if(!Array.isArray(outline)||outline.length<5||outline.length>32){verified.push(ellipse);continue;}
-        if(!outline.every(p=>Number.isFinite(p?.x)&&Number.isFinite(p?.y)&&p.x>=0&&p.x<=tile&&p.y>=0&&p.y<=tile&&p.x>=lo.x-16&&p.x<=hi.x+16&&p.y>=lo.y-16&&p.y<=hi.y+16)){verified.push(ellipse);continue;}
+        if(!outline.every(p=>Number.isFinite(p?.x)&&Number.isFinite(p?.y)&&p.x>=0&&p.x<=box.width&&p.y>=0&&p.y<=box.height&&p.x>=lo.x-16&&p.x<=hi.x+16&&p.y>=lo.y-16&&p.y<=hi.y+16)){verified.push(ellipse);continue;}
         const twiceArea=Math.abs(outline.reduce((sum,p,i)=>{const q=outline[(i+1)%outline.length];return sum+p.x*q.y-q.x*p.y;},0));
         if(twiceArea<.36*(hi.x-lo.x)*(hi.y-lo.y)){verified.push(ellipse);continue;}
-        verified.push({...shape,type:'highlight',points:outline.map(p=>({x:box.x+box.w*p.x/tile,y:box.y+box.h*p.y/tile}))});
+        verified.push({...shape,type:'highlight',points:outline.map(p=>({x:box.x+box.w*p.x/box.width,y:box.y+box.h*p.y/box.height}))});
       }else verified.push({...shape,points});
     }
   }
   }
-  await verify(proposals);
   try {
+  await verify(proposals);
   if(mainView){
     const targetAreas={penis:'visible shaft and glans, including visible tissue seen through a clear device; exclude device walls',scrotum:'visible scrotal skin below the shaft',abdomen:'visible lower abdominal wall on the torso side of the groin',pelvis:'surface region across the pubis between the lower abdomen and upper inner thighs; a broader region which may contain other structures','left-thigh':'your anatomical left upper leg, including visible portions reaching the frame edge','right-thigh':'your anatomical right upper leg, including visible portions reaching the frame edge'};
     const missing=Object.keys(targetAreas).filter(key=>!verified.some(shape=>shape.area_key===key));
@@ -223,30 +226,6 @@ export async function requestVisualLandmarks(draft,invoke,baseline=null,onPartia
         prompt:visualCameraScope(draft.camera)+' Look individually for these remaining regions in the dominant body. Regions can overlap. Partial visibility at an image edge is sufficient if identifiable. Use the center of the actual tissue, following its visible extent only. Read the ruler in pixels on this '+canvas.width+' by '+canvas.height+' image. Omit hidden areas. Return landmarks with area_key and box [left,top,right,bottom]. '+missing.map(k=>k+' = '+targetAreas[k]).join('; '),
         response_json_schema:{type:'object',properties:{landmarks:{type:'array',items:{type:'object',properties:{area_key:{enum:missing,type:'string'},box:{type:'array',items:{type:'integer'}}},required:['area_key','box']}}},required:['landmarks']}});
       await verify(landmarkShapes(Array.isArray(check?.landmarks)?check.landmarks:[],candidates.filter(a=>missing.includes(a.key)),canvas.width,canvas.height));
-    }
-  }
-  // In the upright view the paired thighs extend on opposite sides of the groin.
-  // Resolve an overlapping or missing partner on a side-specific crop.
-  if(mainView){
-    const boxOf=s=>visualShapeBounds(tracked.includes(s)?{...s,points:rotateBox(s.points,turn)}:s);
-    const groin=verified.find(s=>s.area_key==='scrotum')||verified.find(s=>s.area_key==='penis');
-    const thighs=verified.filter(s=>s.area_key.endsWith('-thigh'));
-    if(groin&&thighs.length){
-      const mid=(boxOf(groin).left+boxOf(groin).right)/2;
-      const first=thighs[0],other=thighs[1],b=boxOf(first);
-      const firstX=(b.left+b.right)/2,otherX=other?(boxOf(other).left+boxOf(other).right)/2:mid;
-      if(!other||(firstX-mid)*(otherX-mid)>=0){
-        if(other&&!tracked.includes(other))verified.splice(verified.indexOf(other),1);
-        if(!other||!tracked.includes(other)){
-          const key=first.area_key==='right-thigh'?'left-thigh':'right-thigh';
-          const x0=firstX<mid?mid:0,x1=firstX<mid?1:mid;
-          const crop=document.createElement('canvas');crop.width=Math.max(1,Math.round((x1-x0)*canvas.width));crop.height=canvas.height;
-          const ctx=crop.getContext('2d');ctx.drawImage(image,x0*image.width,0,(x1-x0)*image.width,image.height,0,0,crop.width,crop.height);grid(ctx,crop.width,crop.height);
-          const found=await locate(invoke,{foreground:true,model:'claude_sonnet_4_6',temperature:0,max_tokens:650,images:[{filename:'remaining-thigh.jpg',media_type:'image/jpeg',data:crop.toDataURL('image/jpeg',.9).split(',')[1]}],prompt:'This upright crop covers only one side of the body. Locate the visible upper leg extending from the groin toward the bottom of the photo. Ignore inset video and telemetry. Use the ruler on this '+crop.width+' by '+crop.height+' crop. Return a tight box in pixels [left,top,right,bottom], or null if hidden.',response_json_schema:{type:'object',properties:{box:{type:['array','null'],items:{type:'integer'}}},required:['box']}});
-          for(const shape of landmarkShapes([{area_key:key,box:found?.box}],candidates,crop.width,crop.height))
-            verified.push({...shape,points:shape.points.map(p=>({x:x0+p.x*(x1-x0),y:p.y}))});
-        }
-      }
     }
   }
   const scrotum=verified.find(s=>s.area_key==='scrotum'),shaft=verified.find(s=>s.area_key==='penis');
@@ -262,6 +241,40 @@ export async function requestVisualLandmarks(draft,invoke,baseline=null,onPartia
     const checked=await locate(invoke,{foreground:true,model:'claude_sonnet_4_6',temperature:0,max_tokens:500,images:[{filename:'shaft-root-closeup.jpg',media_type:'image/jpeg',data:crop.toDataURL('image/jpeg',.92).split(',')[1]}],prompt:'Locate only the visibly exposed scrotal sac in this unrotated close-up. Follow the actual wrinkles and contour at the shaft root. Exclude thigh, hand, shaft, clear device and background. Bound the visible scrotal skin tightly on all sides. Read grid coordinates on this '+crop.width+' by '+crop.height+' image. Return box [left,top,right,bottom] or null if not identifiable.',response_json_schema:{type:'object',properties:{box:{type:['array','null'],items:{type:'integer'}}},required:['box']}});
     const [localized]=landmarkShapes([{area_key:'scrotum',box:checked?.box}],candidates,crop.width,crop.height);
     if(localized)scrotum.points=rotateBox(localized.points.map(p=>({x:x+p.x*w,y:y+p.y*h})),turn);
+  }
+  if(mainView){
+    // Inspect the assembled overlay in the orientation the user will see.
+    const pending=verified.filter(shape=>!tracked.includes(shape));
+    if(pending.length){
+      const overlay=document.createElement('canvas');
+      overlay.width=Math.max(1,Math.round(original.width*scale));
+      overlay.height=Math.max(1,Math.round(original.height*scale));
+      const ctx=overlay.getContext('2d');
+      ctx.drawImage(original,0,0,overlay.width,overlay.height);
+      grid(ctx,overlay.width,overlay.height);
+      for(const shape of pending){
+        const [a,b]=rotateBox(shape.points,-turn);
+        const x=a.x*overlay.width,y=a.y*overlay.height;
+        ctx.strokeStyle=shape.color;ctx.lineWidth=2;
+        ctx.strokeRect(x,y,(b.x-a.x)*overlay.width,(b.y-a.y)*overlay.height);
+        ctx.font='bold 16px sans-serif';ctx.fillStyle='#111';
+        ctx.fillRect(x,y,ctx.measureText(shape.area_key).width+6,21);
+        ctx.fillStyle='#fff';ctx.fillText(shape.area_key,x+3,y+16);
+      }
+      const keys=pending.map(shape=>shape.area_key);
+      const check=await locate(invoke,{foreground:true,model:'claude_sonnet_4_6',temperature:0,max_tokens:1600,
+        images:[{filename:'assembled-camera-overlay.jpg',media_type:'image/jpeg',data:overlay.toDataURL('image/jpeg',.9).split(',')[1]}],
+        prompt:visualCameraScope(draft.camera)+' Audit these labeled bounds on the original camera view. Return keep for accurate placement, adjust with a corrected tight box [left,top,right,bottom] in grid pixels for misplaced regions, or omit for uncertain identity. Check that each thigh follows a different visible upper leg and has demonstrable anatomical side. Exclude inset views, device, furniture and telemetry. Inspect the actual scrotal boundary separately from the shaft and hand. Use the dominant torso beyond the inguinal crease for abdomen. Return one verdict per listed key: '+keys.join(', '),
+        response_json_schema:{type:'object',properties:{verdicts:{type:'array',items:{type:'object',properties:{area_key:{type:'string',enum:keys},action:{type:'string',enum:['keep','adjust','omit']},box:{type:'array',items:{type:'integer'}}},required:['area_key','action']}}},required:['verdicts']}});
+      if(!Array.isArray(check?.verdicts))throw Error('Camera overlay check did not finish.');
+      for(const shape of pending){
+        const verdict=check.verdicts.find(row=>row?.area_key===shape.area_key);
+        if(verdict?.action==='keep')continue;
+        const [adjusted]=verdict?.action==='adjust'?landmarkShapes([verdict],candidates,overlay.width,overlay.height):[];
+        if(adjusted)shape.points=rotateBox(adjusted.points,turn);
+        else verified.splice(verified.indexOf(shape),1);
+      }
+    }
   }
   } catch(error){
     if(!verified.length)throw error;

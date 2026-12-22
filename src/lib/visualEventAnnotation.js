@@ -208,9 +208,13 @@ export async function loadVisualImage(frame) {
   const canvas=document.createElement('canvas');canvas.width=frame.width;canvas.height=frame.height;canvas.getContext('2d').drawImage(image,0,0,frame.width,frame.height);return canvas;
 }
 
+export function hasPlaybackRegions(annotation) {
+  return Boolean(annotation?.frame?.data_url && annotation.shapes?.some(isVisualRegion));
+}
+
 export async function finalizeVisualAnnotation(annotation,reference,nextReference) {
   const canvas=await loadVisualImage(annotation.frame),context=canvas.getContext('2d');
-  const result={...annotation,version:VISUAL_ANNOTATION_VERSION,measurement_space:'source image pixels; optional explicit in-plane scale',color_method:'mean sRGB region converted to HSV',updated_at:new Date().toISOString(),shapes:measureVisualShapes(annotation,context.getImageData(0,0,canvas.width,canvas.height))};
+  const result={...annotation,landmark_baseline:hasPlaybackRegions(annotation),version:VISUAL_ANNOTATION_VERSION,measurement_space:'source image pixels; optional explicit in-plane scale',color_method:'mean sRGB region converted to HSV',updated_at:new Date().toISOString(),shapes:measureVisualShapes(annotation,context.getImageData(0,0,canvas.width,canvas.height))};
   const measuredNeighbor=async item=>{if(!item)return null;const image=await loadVisualImage(item.frame),data=image.getContext('2d').getImageData(0,0,image.width,image.height);return {...item,shapes:measureVisualShapes(item,data)};};
   reference=await measuredNeighbor(reference);nextReference=await measuredNeighbor(nextReference);
   result.comparisons=compareVisualAnnotations(result,reference);

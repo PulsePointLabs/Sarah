@@ -59,7 +59,7 @@
 .visual-markup-editor footer button:last-child { background:#145a4b; border-color:#47967f; }
 
 .visual-markup-list button:first-child {display:flex;gap:8px;align-items:center;text-align:left}
-.visual-markup-list button svg {width:66px;height:48px;background:#070e13}
+.visual-markup-list button svg {flex:0 0 72px;width:72px;height:48px;overflow:hidden;background:#070e13}
 .visual-markup-list button small {display:block;color:#bacad4}
 .visual-markup-editor .baseline-check {display:flex;flex-direction:row;align-items:center;gap:8px}
 .visual-markup-editor .baseline-check input {width:auto}
