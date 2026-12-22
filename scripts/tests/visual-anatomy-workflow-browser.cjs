@@ -15,7 +15,7 @@ const {chromium}=require(path.join(os.homedir(),'.cache/codex-runtimes/codex-pri
  const expected=await video.evaluate(v=>{const c=document.createElement('canvas'),ratio=Math.min(1,1568/v.videoWidth,1568/v.videoHeight);c.width=Math.round(v.videoWidth*ratio);c.height=Math.round(v.videoHeight*ratio);c.getContext('2d').drawImage(v,0,0,c.width,c.height);return c.toDataURL('image/jpeg',.9);});
  await p.keyboard.press('s');const note=p.getByPlaceholder('Describe the event… or tap mic to dictate');await note.fill('Neutral baseline.');assert.equal(await p.evaluate(()=>window.micRequests),0);
  // Later playback movement cannot change the annotation's frozen original pixels.
- await video.evaluate(v=>{v.currentTime=5.2;});await p.getByRole('button',{name:'Highlight / measure this frame',exact:true}).click();const editor=p.getByRole('dialog',{name:'Visual event annotation',exact:true}),canvas=editor.getByLabel('Event frame drawing canvas');await canvas.waitFor();if(process.argv.includes('--dex'))await p.screenshot({path:'logs/landmarks-332-dex-editor.png'});
+ await video.evaluate(v=>{v.currentTime=5.2;});await p.getByRole('button',{name:'Visual analysis',exact:true}).click();const editor=p.getByRole('dialog',{name:'Visual event annotation',exact:true}),canvas=editor.getByLabel('Event frame drawing canvas');await canvas.waitFor();if(process.argv.includes('--dex'))await p.screenshot({path:'logs/landmarks-332-dex-editor.png'});
  const point=async(x,y)=>{const r=await canvas.boundingBox(),s=await canvas.evaluate(c=>({w:c.width,h:c.height})),k=Math.min(r.width/s.w,r.height/s.h);return [r.x+(r.width-s.w*k)/2+x*s.w*k,r.y+(r.height-s.h*k)/2+y*s.h*k];};
  const drag=async(a,b)=>{await p.mouse.move(...await point(...a));await p.mouse.down();await p.mouse.move(...await point(...b),{steps:8});await p.mouse.up();};
  const tool=async(key,name)=>{await canvas.focus();await p.keyboard.press(key);if(['k','d','a','h','p'].includes(key))assert.equal(await editor.getByLabel('More marking tools').inputValue(),({k:'scale',d:'distance',a:'angle',h:'highlight',p:'color'})[key]);else assert.equal(await editor.getByRole('button',{name,exact:true}).getAttribute('aria-pressed'),'true');};
@@ -36,7 +36,7 @@ const {chromium}=require(path.join(os.homedir(),'.cache/codex-runtimes/codex-pri
    assert.ok(Math.abs(pixelX-baselineX-8)<2,'the outline follows eight pixels of motion');
    await seek(6.5);await tracked.waitFor({state:'detached',timeout:4000});
    await seek(7.5);await tracked.waitFor({timeout:4000});
-   await p.keyboard.press('s');await p.getByRole('button',{name:'Highlight / measure this frame',exact:true}).click();
+   await p.keyboard.press('s');await p.getByRole('button',{name:'Visual analysis',exact:true}).click();
    await editor.getByText(/matched from your baseline/).waitFor({timeout:5000});
    assert.ok(await editor.getByLabel('Visual marks',{exact:true}).getByText('Scrotum',{exact:true}).count());
  }

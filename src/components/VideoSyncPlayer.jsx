@@ -31,7 +31,7 @@ import { useSubjectiveEpisodes } from "../hooks/useSubjectiveEpisodes.js";
 import { DEFAULT_VIDEO_VIEW, changeVideoView } from '../lib/videoViewport.js';
 import { toggleSubjectiveEpisode, editSubjectiveEpisode } from "../lib/subjectiveNearClimax.js";
 import SubjectiveNearClimaxEpisodes from "./SubjectiveNearClimaxEpisodes";
-import { Play, Pause, Video, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Pencil, Trash2, Plus, Check, X, SkipBack, SkipForward, Mic, MicOff, ArrowUp, ArrowDown, Minus, Sparkles, Maximize2, Minimize2, Heart, Activity, Wind, Move } from "lucide-react";
+import { Play, Pause, Video, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Pencil, Trash2, Plus, Check, X, SkipBack, SkipForward, Mic, MicOff, ArrowUp, ArrowDown, Minus, Sparkles, Maximize2, Minimize2, Heart, Activity, Wind, Move, ScanEye, LoaderCircle } from "lucide-react";
 import { Slider } from "@/components/ui/slider";
 import {
   Dialog,
@@ -1095,6 +1095,9 @@ export default function VideoSyncPlayer({
   const [addingNew, setAddingNew] = useState(false);
   const [newNote, setNewNote] = useState("");
   const [newVisualAnnotation,setNewVisualAnnotation]=useState(null);
+  const [openingVisual,setOpeningVisual]=useState(false);
+  const visualLaunch=useRef(0);
+  const cancelVisualLaunch=()=>{visualLaunch.current++;setOpeningVisual(false);};
   const [visualMarkupTarget,setVisualMarkupTarget]=useState(null);
   const [lastUsedCat, setLastUsedCat] = useState(defaultCategory);
   const [newCats, setNewCats] = useState([lastUsedCat]);
@@ -1770,7 +1773,7 @@ export default function VideoSyncPlayer({
       setAutoTagError("");
       setAutoTagging(false);
       setSavingEvent(false);
-      setAddingNew(false);
+      cancelVisualLaunch();setAddingNew(false);
       pulseHaptic([20, 35, 20]);
       if (resume && videoRef.current) {
         await new Promise((resolve) => requestAnimationFrame(() => resolve()));
@@ -1819,6 +1822,9 @@ export default function VideoSyncPlayer({
   openEventEditorRef.current=(dictate=false)=>{if(!addingNew)startAddAtPlayhead();if(dictate)void toggleListening();};
 
   const openVisualMarkup=async(event=null,index=null,cameraKey=null)=>{
+    if(openingVisual)return;
+    const launch=++visualLaunch.current;
+    setOpeningVisual(true);
     void dialogMicrophone.current?.stop();
     try{
       let initial=event?.visual_annotation||(!event?newVisualAnnotation:null);if(cameraKey&&initial)initial=selectVisualAnnotationView(initial,cameraKey)||initial;
@@ -1831,8 +1837,13 @@ export default function VideoSyncPlayer({
       const time=event?Number(event.time_s):annotationTime(),anchor=annotationAnchorRef.current;
       const pinned=!event&&anchor?.frame&&anchor.time===time&&anchor.camera.key===camera.key;
       const frame=pinned?anchor.frame:video?await captureVisualFrame(video,camera,time):await captureVisualSource(feed.src,camera,time);
+      if(launch!==visualLaunch.current)return;
       setVisualMarkupTarget({initial:{version:1,frame,camera,shapes:[],calibration:null},event,index});
-    }catch(error){showQuickNotice(error.message||'Could not capture this event frame.','error');if(!event)setAutoTagError(error.message);}
+    }catch(error){
+      if(launch!==visualLaunch.current)return;
+      showQuickNotice(error.message||'Could not capture this event frame.','error');
+      if(!event)setAutoTagError(error.message);
+    }finally{if(launch===visualLaunch.current)setOpeningVisual(false);}
   };
   const applyVisualMarkup=async(annotation)=>{
     const target=visualMarkupTarget;
@@ -1853,7 +1864,10 @@ export default function VideoSyncPlayer({
   const captureMarkupCamera=async(key,time)=>{
     const feed=videoFeeds[key];if(!feed?.src)throw Error('Load this camera in Video Feeds before marking it.');
     const camera={...annotationCameraFromFeed({...feed,key}),source_name:feed.fileName||feed.label||key};
-    return {version:1,camera,frame:await captureVisualSource(feed.src,camera,time),shapes:[],calibration:null};
+    const mounted=key===activeFeedKey?videoRef.current:videoFeedRefs.current[key];
+    const atEvent=mounted&&!mounted.seeking&&mounted.readyState>=2&&Math.abs(mounted.currentTime+(Number(camera.timelineOffsetSeconds)||0)-time)<=.025;
+    const frame=atEvent?await captureVisualFrame(mounted,camera,time):await captureVisualSource(feed.src,camera,time);
+    return {version:1,camera,frame,shapes:[],calibration:null};
   };
   const recaptureVisualMarkup=async(annotation)=>{
     const feed=videoFeeds[annotation.camera.key];
@@ -2872,7 +2886,7 @@ export default function VideoSyncPlayer({
             mediaStreamRef.current?.getTracks().forEach(track=>track.stop());
             stopListening();
             setIsListening(false);setInterimText('');setDictationLevel(0);
-            setAddingNew(false);annotationAnchorRef.current=null;
+            cancelVisualLaunch();setAddingNew(false);annotationAnchorRef.current=null;
             setAutoTagging(false);
             setSavingEvent(false);
             autoTagRequestIdRef.current += 1;
@@ -3145,7 +3159,10 @@ export default function VideoSyncPlayer({
               <input type="number" min={0} max={59.999999} step="any" value={newSec} onChange={(e) => setNewSec(e.target.value)}
                 placeholder="sec" className="w-16 text-xs font-mono text-center bg-background border border-border rounded px-2 py-1.5" />
             </div>
-            <button type="button" className="visual-event-open" onClick={()=>openVisualMarkup()}>{newVisualAnnotation?.shapes?.length?`Edit frame marks · ${newVisualAnnotation.camera.label} · ${newVisualAnnotation.shapes.length} marks`:'Highlight / measure this frame'}</button>
+            <button type="button" className="visual-event-open visual-analysis-launch" disabled={openingVisual} aria-busy={openingVisual} onClick={()=>openVisualMarkup()}>
+              {openingVisual?<LoaderCircle aria-hidden="true" className="animate-spin"/>:<ScanEye aria-hidden="true"/>}
+              {openingVisual?'Opening visual analysis…':newVisualAnnotation?.shapes?.length?`Edit frame marks · ${newVisualAnnotation.camera.label} · ${newVisualAnnotation.shapes.length} marks`:'Visual analysis'}
+            </button>
             {newVisualAnnotation&&Math.abs((newVisualAnnotation.frame.requested_session_time_s??newVisualAnnotation.frame.session_time_s)-annotationTime())>.04&&<div>
               <button type="button" onClick={()=>{const t=newVisualAnnotation.frame.requested_session_time_s??newVisualAnnotation.frame.session_time_s;setNewMin(String(Math.floor(t/60)));setNewSec(String(Number((t%60).toFixed(3))));}}>Restore marked time</button>
               <button type="button" onClick={()=>setNewVisualAnnotation(null)}>Clear marks for new time</button>
@@ -3549,6 +3566,7 @@ export default function VideoSyncPlayer({
                       ref={isMaster
                         ? videoRef
                         : (element) => { videoFeedRefs.current[feed.key] = element; }}
+                      crossOrigin="anonymous"
                       src={feed.src}
                       preload="auto"
                       muted={!isMaster}
