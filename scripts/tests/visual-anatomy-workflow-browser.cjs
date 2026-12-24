@@ -37,7 +37,7 @@ const {chromium}=require(path.join(os.homedir(),'.cache/codex-runtimes/codex-pri
    await seek(6.5);await tracked.waitFor({state:'detached',timeout:4000});
    await seek(7.5);await tracked.waitFor({timeout:4000});
    await p.keyboard.press('s');await p.getByRole('button',{name:'Visual analysis',exact:true}).click();
-   await editor.getByText(/matched from your baseline/).waitFor({timeout:5000});
+   await editor.getByText(/Prior position/).first().waitFor({timeout:5000});
    assert.ok(await editor.getByLabel('Visual marks',{exact:true}).getByText('Scrotum',{exact:true}).count());
  }
  console.log('PASS one area/automatic colors, region measurements and sampling, tool shortcuts, Ctrl move/resize, wheel zoom, separate camera drafts, typing without mic, exact frozen fractional frame and saved event; '+(body?'body exploration':'sexual session')+(follow?' and baseline motion, loss, reacquisition and annotation prefill':''));

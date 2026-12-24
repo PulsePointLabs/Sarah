@@ -1,3 +1,4 @@
+import {refineVisualRegion} from './services/cloudAnalysis/refineVisualRegion.js';
 import { createCivetRouter } from './routes/civet.js';
 import 'dotenv/config.js';
 import express from 'express';
@@ -75,6 +76,7 @@ app.use('/tools/capture/heart-rate', express.static(hrOverlayDir, {
 app.get('/api/health', (_req, res) => res.json({ ok: true, app: 'Sarah Local API' }));
 app.use('/api/entities', entitiesRouter);
 app.use('/api/ai', aiRouter);
+app.post('/api/visual-analysis/refine-region',refineVisualRegion);
 app.use('/api/files', filesRouter);
 app.use('/api/functions', functionsRouter);
 app.use('/api/jobs', jobsRouter);

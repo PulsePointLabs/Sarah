@@ -55,7 +55,7 @@ export async function buildMarkedReviewEvidence(annotation,reference,nextReferen
  });
  const comparisonTimes=frames.slice(1).map(item=>item.annotation.frame.session_time_s);
  const prompt=frames.map(({role,annotation:entry},i)=>{
-   const regions=entry.shapes.filter(s=>s.type!=='scale').map(s=>({area_key:visualArea(s).key,label:s.label}));
+   const regions=entry.shapes.filter(s=>s.type!=='scale').map(s=>({area_key:visualArea(s).key,label:s.label,placement:s.source||'manual',type:s.type,outline_width_px:s.metrics?.width_px,outline_height_px:s.metrics?.height_px,distance_px:s.metrics?.distance_px,calibrated_distance:s.metrics?.distance,unit:s.metrics?.unit,angle_deg:s.metrics?.angle_deg}));
    return `IMAGE ${i+1}: ${role} · ${entry.camera.label} · ${visualClock(entry.frame.session_time_s)}. Marked areas: ${JSON.stringify(regions)}`;
  }).join('\n');
  return {images,colorEvidence,comparisonTimes,prompt};
@@ -63,9 +63,9 @@ export async function buildMarkedReviewEvidence(annotation,reference,nextReferen
 export const MARKED_REVIEW_SCHEMA={type:'object',properties:{summary:{type:'string'},findings:{type:'array',items:{type:'object',properties:{region:{type:'string',enum:VISUAL_REGIONS},area_key:{type:'string'},label:{type:'string'},status:{type:'string',enum:['changed','unchanged','unclear']},observation:{type:'string'},comparison:{type:'string'},uncertainty:{type:'string'}},required:['region','area_key','label','status','observation','comparison','uncertainty']}}},required:['summary','findings']};
 export function markedReviewPrompt(camera){
  return `Read this frozen frame. ${visualCameraScope(camera)}
-The first unmarked image establishes posture and which structures are touching. Use the close-ups for surface detail and the labeled image only to locate each region. There is one outline per body area.
-Report one short, concrete observation per supplied area_key. Follow the visible edges. Distinguish a hand enclosing, lifting or touching a structure from contact with adjacent skin. If contact is hidden, omit that detail. ${camera?.key==='lower_body'||camera?.role==='feet'?'Distinguish toe posture from ankle position. Stay within the areas marked in this lower-body view.':'For genital marks describe visible shaft direction, projection, support and foreskin coverage. Leave firmness and stimulation state to the person’s own note.'} Describe movement only in a comparison.
-Use plain English. Omit data values, lighting explanations, disclaimers and statements about the availability of comparisons. Give one brief overview, keeping the details in their region. Return the requested JSON.`;
+The first unmarked image establishes posture and which structures are touching. Use the close-ups for surface detail and the labeled image only to locate each region. There is one outline per body area. A prior_position is copied geometry: verify the tissue inside it before describing the area. Identical outline dimensions across frames cannot establish unchanged anatomy. Use manual distances and angles with their supplied units only when relevant.
+Report the specific visible findings for each supplied area_key. Include distinct features and relevant limits such as occlusion. Follow the visible edges. Distinguish a hand enclosing, lifting or touching a structure from contact with adjacent skin. If contact is hidden, omit that detail. ${camera?.key==='lower_body'||camera?.role==='feet'?'Distinguish toe posture from ankle position. Stay within the areas marked in this lower-body view.':'For genital marks describe visible shaft direction, projection, support and foreskin coverage. Leave firmness and stimulation state to the person’s own note.'} Describe movement only in a comparison.
+Use plain English. Keep raw color codes out of the prose. Explain when exposure or an obscured boundary prevents a reliable comparison. Give one brief overview, keeping the details in their region. Return the requested JSON.`;
 }
 
 async function invokeReview(invoke,payload){
@@ -90,7 +90,7 @@ export async function reviewMarkedFrame(annotation,reference,nextReference,obser
       prompt:`${direction}
 ${markedReviewPrompt(annotation.camera)}
 ${evidence.prompt}
-CURRENT FRAME ONLY. Set comparison and uncertainty to empty strings. Describe relevant visible appearance and contact within the marked areas. In the overview lead with the most informative finding.`});
+CURRENT FRAME ONLY. Leave comparison empty. Use uncertainty for specific visibility limits. Describe relevant visible appearance and contact within the marked areas. In the overview lead with the most informative finding.`});
     const findings=(Array.isArray(result?.findings)?result.findings:[]).filter(f=>permitted.some(a=>f.area_key?a.key===f.area_key:a.region===f.region)).map(f=>({...f,comparison:'',status:'observed'}));
     let comparisonIncomplete=false,comparisonTimes=[],summary=result?.summary;
     if(!findings.length)throw Error('Sarah could not identify the marked anatomy in this frame. Your marks are still available to adjust.');
@@ -107,10 +107,11 @@ Current-frame observations: ${JSON.stringify(findings.map(({area_key,observation
       for(const f of findings){const match=comparison?.findings?.find(c=>c.area_key&&c.area_key===f.area_key);
         const matchedArea=[reference,nextReference].some(other=>other?.shapes?.some(s=>visualArea(s).key===f.area_key));
         if(matchedArea&&match?.status==='changed'&&match.comparison){f.comparison=String(match.comparison);f.status='changed';}
-        else if(match?.status==='unchanged')f.status='unchanged';
+        else if(matchedArea&&match?.status==='unchanged')f.status='unchanged';
+        if(matchedArea&&match?.uncertainty)f.uncertainty=[f.uncertainty,match.uncertainty].filter(Boolean).join(' ');
       }
       if(findings.some(f=>f.status==='changed')&&visibleFindingText(comparison?.summary))summary=comparison.summary;
     }
-    return {comparison_incomplete:comparisonIncomplete,comparison_times:comparisonTimes,summary:visibleFindingText(summary),findings:findings.map(f=>({...f,observation:visibleFindingText(f.observation),comparison:visibleFindingText(f.comparison)})),frame_capture_id:annotation.frame.capture_id,frame_session_time_s:annotation.frame.session_time_s};
+    return {comparison_incomplete:comparisonIncomplete,comparison_times:comparisonTimes,summary,findings,frame_capture_id:annotation.frame.capture_id,frame_session_time_s:annotation.frame.session_time_s};
 
   }

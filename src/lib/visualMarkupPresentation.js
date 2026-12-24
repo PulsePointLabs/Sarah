@@ -21,14 +21,15 @@ const sign=value=>`${value>=0?'+':''}${value.toFixed(1)}`;
 export function readableVisualMetric(shape,comparison){
   const m=shape.metrics||{},d=comparison?.delta||{},parts=[];
   if(Number.isFinite(m.distance))parts.push(`${m.distance.toFixed(2)} ${m.unit}`);
-  else if(Number.isFinite(m.distance_px)&&!Number.isFinite(d.distance_percent))parts.push('Set a scale for length');
+  else if(Number.isFinite(m.distance_px))parts.push(`${m.distance_px.toFixed(1)} px`);
   if(Number.isFinite(d.distance_percent))parts.push(`${sign(d.distance_percent)}% distance`);
   if(Number.isFinite(m.width)&&Number.isFinite(m.height))parts.push(`Outline ${m.width.toFixed(1)} × ${m.height.toFixed(1)} ${m.unit}`);
-  if(Number.isFinite(d.width_percent))parts.push(`${sign(d.width_percent)}% width`);
-  if(Number.isFinite(d.height_percent))parts.push(`${sign(d.height_percent)}% height`);
+  else if(Number.isFinite(m.width_px)&&Number.isFinite(m.height_px))parts.push(`Outline ${m.width_px.toFixed(0)} × ${m.height_px.toFixed(0)} px`);
+  if(Number.isFinite(d.width_percent)&&Math.abs(d.width_percent)>=.1)parts.push(`${sign(d.width_percent)}% width`);
+  if(Number.isFinite(d.height_percent)&&Math.abs(d.height_percent)>=.1)parts.push(`${sign(d.height_percent)}% height`);
   if(Number.isFinite(m.angle_deg))parts.push(`${m.angle_deg.toFixed(1)}°`);
   if(Number.isFinite(d.angle_deg))parts.push(`${sign(d.angle_deg)}° change`);
-  if(m.color){parts.push('Skin color sampled');if(Number.isFinite(d.hue_deg))parts.push(`hue ${sign(d.hue_deg)}°`);if(Number.isFinite(d.brightness_pp))parts.push(`${Math.abs(d.brightness_pp).toFixed(1)} points ${d.brightness_pp>=0?'brighter':'darker'}`);}
+  if(m.color){parts.push('Skin color sampled');if(Number.isFinite(d.brightness_pp)&&Math.abs(d.brightness_pp)>=.1)parts.push(`${Math.abs(d.brightness_pp).toFixed(1)} points ${d.brightness_pp>=0?'brighter':'darker'} in image`);}
   return parts.join(' · ')||'Area marked';
 }
 export function visualNeighbors(events,eventId,time,cameraMatches){
@@ -64,7 +65,7 @@ export function formatVisualProse(value){
 // Keep older reports readable without modifying the stored observations.
 export function visibleFindingText(value) {
   const sentences = formatVisualProse(value).replace(/\bthe subject['’]s\b/gi,'your').replace(/\bthe subject\b/gi,'Ben').replace(/\s+with no (?:prior|earlier|comparison) frame available\b/gi,'').split(/(?<=[.!?])\s+(?=[A-Z0-9])/);
-  return sentences.filter(sentence => !/\b(?:RGB|HSV|white.balance|sampled color distance|global exposure|lighting variation|image.plane)\b|L\*|\bno (?:prior|earlier|comparison|baseline) (?:\w+ )?frames?\b|\bno frames? (?:was |were )?(?:supplied|provided)|\bblood.flow measurement/i.test(sentence)).join(' ').trim();
+  return sentences.join(' ').replace(/\s*\(?(?:#[\da-f]{6}\b|(?:RGB|HSV)\s*\([\d.,%\s]+\))\)?/gi,'').trim();
 }
 export function moveVisualShape(shape,dx,dy){
  const xs=shape.points.map(p=>p.x),ys=shape.points.map(p=>p.y);

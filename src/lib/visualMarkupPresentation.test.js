@@ -44,3 +44,9 @@ test('nested anatomy is selectable regardless of stacking order',()=>{
   }
   assert.equal(visibleFindingText('The subject is lying down.'),'Ben is lying down.');
 });
+
+test('retain contextual findings and readable uncalibrated geometry',()=>{
+  assert.equal(visibleFindingText('The hand obscures the edge. Global exposure also changed.'),'The hand obscures the edge. Global exposure also changed.');
+  assert.doesNotMatch(visibleFindingText('The sampled patch (#abc123) looks darker.'),/#abc123/);
+  assert.match(readableVisualMetric({metrics:{width_px:42,height_px:17}}),/42 × 17 px/);
+});

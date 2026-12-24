@@ -1,8 +1,9 @@
+import {apiUrl} from '../lib/mobileApiBase.js';
 import {createLandmarkTracker,requestVisualLandmarks} from '../lib/visualLandmarks.js';
 import {defaultRegionTool,visualShapeBounds,visualCameraAreas,VISUAL_AREAS,visualArea,isVisualRegion,upsertVisualRegion,normalizeVisualRegions,visualAreaGroups,resizeVisualShape,visualResizeHit,VISUAL_TOOL_KEYS,visualMeasurementLabel} from '../lib/visualAnatomy.js';
 import {visualToolGuide,readableVisualMetric,visualNeighbors,visualCropBox,retainLegacyVisualReview,VISUAL_ASPECTS,visibleFindingText,moveVisualShape,hitVisualShape} from '../lib/visualMarkupPresentation.js';
 import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
-import {hasPlaybackRegions,drawVisualShapes,finalizeVisualAnnotation,imagePoint,loadVisualImage,sameVisualCamera,visualClock,visualAnnotationSignature,visualAnnotationViews,selectVisualAnnotationView} from '../lib/visualEventAnnotation.js';
+import {seedVisualFrame,hasPlaybackRegions,drawVisualShapes,finalizeVisualAnnotation,imagePoint,loadVisualImage,sameVisualCamera,visualClock,visualAnnotationSignature,visualAnnotationViews,selectVisualAnnotationView} from '../lib/visualEventAnnotation.js';
 import './visualEventMarkup.css';
 
 const PRIMARY_TOOLS=['select','ellipse','rectangle'];
@@ -35,6 +36,42 @@ function MarkThumbnail({annotation,shape}){
  return <svg role="img" aria-label={shape.label} viewBox={`${x} ${y} ${cropWidth} ${cropHeight}`}><image href={data_url} width={width} height={height}/></svg>;
 }
 
+function CloudOutline({frame,shape,onApply}){
+ const [working,setWorking]=useState(false),[candidate,setCandidate]=useState(null),[message,setMessage]=useState('');
+ const controller=useRef(null);
+ useEffect(()=>()=>controller.current?.abort(),[]);
+ async function refine(){
+   const request=new AbortController();controller.current=request;
+   setWorking(true);setMessage('');setCandidate(null);
+   try{
+     const b=visualShapeBounds(shape);
+     const response=await fetch(apiUrl('/visual-analysis/refine-region'),{method:'POST',signal:request.signal,
+       headers:{'Content-Type':'application/json'},body:JSON.stringify({jpeg:frame.data_url.split(',')[1],bounds:[b.left,b.top,b.right,b.bottom]})});
+     if(!response.ok)throw Error(response.status===404?'Update the desktop Sarah server to enable cloud outlines.':(await response.json()).error);
+     const result=await response.json();
+     if(!Array.isArray(result.points)||result.points.length<3||result.points.length>250||
+        !result.points.every(p=>[p.x,p.y].every(n=>Number.isFinite(n)&&n>=0&&n<=1)))throw Error('No usable boundary found. Your outline is intact.');
+     setCandidate(result);
+   }catch(e){if(!request.signal.aborted)setMessage(e.message||'Could not refine this outline.');}
+   finally{if(!request.signal.aborted)setWorking(false);}
+ }
+ const box=visualShapeBounds(shape);
+ const x=box.left*frame.width,y=box.top*frame.height,w=(box.right-box.left)*frame.width,h=(box.bottom-box.top)*frame.height;
+ const svgPoints=points=>points.map(p=>`${p.x*frame.width},${p.y*frame.height}`).join(' ');
+ return <details><summary>Refine selected outline</summary><small>Sends this frame and the {shape.label} box to Modal.</small>
+   <button type="button" disabled={working} onClick={refine}>{working?'Finding boundary…':'Preview cloud outline'}</button>
+   {message&&<small role="status">{message}</small>}
+   {candidate&&<><svg viewBox={`0 0 ${frame.width} ${frame.height}`} role="img" aria-label="Cloud outline preview" style={{width:'100%'}}>
+     <image href={frame.data_url} width={frame.width} height={frame.height}/>
+     <g stroke="white" strokeWidth="3" strokeDasharray="7 4" fill="none">
+       {shape.type==='highlight'?<polygon points={svgPoints(shape.points)}/>:shape.type==='ellipse'?<ellipse cx={x+w/2} cy={y+h/2} rx={w/2} ry={h/2}/>:<rect x={x} y={y} width={w} height={h}/>}
+     </g>
+     <polygon points={svgPoints(candidate.points)} fill="none" stroke="#38e5bf" strokeWidth="3"/>
+   </svg><small>Dashed white · current outline. Solid green · cloud suggestion.</small><button type="button" onClick={()=>{onApply({...shape,type:'highlight',points:candidate.points,source:'cloud_reviewed',model:candidate.model});setCandidate(null);}}>Use this boundary</button>
+   <button type="button" onClick={()=>setCandidate(null)}>Keep my outline</button></>}
+ </details>;
+}
+
 function VisualFindings({review,annotation}){
  const [focused,setFocused]=useState(null),viewer=useRef(null);
  useEffect(()=>{if(focused&&!viewer.current?.open)viewer.current?.showModal();},[focused]);
@@ -43,7 +80,7 @@ function VisualFindings({review,annotation}){
    const matches=annotation?.shapes?.filter(s=>visualArea(s).key===area.key)||[],shape=matches.find(isVisualRegion)||matches[0];
    return <section key={area.key} className="visual-finding-group" style={{'--region':area.color}}><h4>{area.label}</h4>
      {shape&&<button type="button" className="finding-photo" aria-label={`Open marked frame for ${area.label}`} onClick={()=>setFocused(shape)}><MarkThumbnail annotation={annotation} shape={shape}/></button>}
-     {findings.map((f,i)=><article key={i}>{f.label&&f.label!==area.label&&<b>{f.label}</b>}<p>{visibleFindingText(f.observation)}</p>{f.comparison&&<p>{visibleFindingText(f.comparison)}</p>}</article>)}</section>;
+     {findings.map((f,i)=><article key={i}>{f.label&&f.label!==area.label&&<b>{f.label}</b>}<p>{visibleFindingText(f.observation)}</p>{f.comparison&&<p>{visibleFindingText(f.comparison)}</p>}{f.uncertainty&&<small>{visibleFindingText(f.uncertainty)}</small>}</article>)}</section>;
  })}{focused&&<dialog ref={viewer} className="finding-frame" onKeyDown={e=>e.stopPropagation()} onCancel={e=>{e.preventDefault();e.stopPropagation();setFocused(null);}}>
  <header><b>{annotation.camera.label} · {visualClock(annotation.frame.session_time_s)} · {focused.label}</b><button onClick={()=>setFocused(null)}>Close frame</button></header>
  <div className="finding-frame-body"><svg viewBox={`0 0 ${annotation.frame.width} ${annotation.frame.height}`}><image href={annotation.frame.data_url} width={annotation.frame.width} height={annotation.frame.height}/>
@@ -59,7 +96,7 @@ export function VisualEventSummary({annotation,onOpen,compact=false}) {
   return <div className="visual-event-summary">
     {annotation.alternate_views?.length>0&&<div className="visual-summary-views"><b>Marked views</b>{visualAnnotationViews(annotation).map(v=><button key={v.camera.key} type="button" onClick={()=>onOpen?.(v.camera.key)}>{v.camera.label} · {visualAreaGroups(v.shapes).length} areas</button>)}</div>}
     {onOpen&&<button type="button" className="visual-event-open" onClick={()=>onOpen(annotation.camera?.key)}>View / edit {groups.length} marked areas · {annotation.camera?.label} · {visualClock(annotation.frame.session_time_s)}</button>}
-    {shown.map(({area,shapes})=>{const measurements=shapes.filter(s=>['angle','distance'].includes(s.type));return measurements.length?<section key={area.key}><b>{area.label}</b>{measurements.map(shape=><p key={shape.id}>{shape.label} · {readableVisualMetric(shape,annotation.comparisons?.find(c=>c.shape_id===shape.id))}</p>)}</section>:null;})}
+    {shown.map(({area,shapes})=>{const measurements=shapes.filter(s=>s.metrics&&(isVisualRegion(s)||['angle','distance'].includes(s.type)));return measurements.length?<section key={area.key}><b>{area.label}</b>{measurements.map(shape=><p key={shape.id}>{shape.label} · {readableVisualMetric(shape,annotation.comparisons?.find(c=>c.shape_id===shape.id))}</p>)}</section>:null;})}
     {compact&&groups.length>shown.length&&onOpen&&<button type="button" onClick={()=>onOpen(annotation.camera?.key)}>All {groups.length} areas</button>}
     {annotation.reference&&<small>Compared with {visualClock(annotation.reference.session_time_s)} · {annotation.camera?.label}</small>}
     {!compact&&annotation.ai_review?.summary&&(annotation.ai_review.review_version===3&&!annotation.ai_review.needs_recheck?<div><VisualFindings review={annotation.ai_review} annotation={annotation}/></div>:<details className="visual-old-review"><summary>Earlier saved review · open marks to recheck</summary><VisualFindings review={annotation.ai_review} annotation={annotation}/></details>)}
@@ -142,15 +179,15 @@ function MarkOverlay({annotation,shapes,view}){
 export default function VisualEventMarkup({initial,frame,camera,events=[],eventId,onApply,onClose,onReview,onSuggest,onRecapture,onCameraChange,cameras=[],observation=''}) {
   const viewDrafts=useRef(Object.fromEntries(visualAnnotationViews(initial).map(a=>[a.camera.key,a])));
   const dialog=useRef(null),canvas=useRef(null),baseCanvas=useRef(null),gesture=useRef(null),angle=useRef([]);
-  const [draft,setDraft]=useState(()=>{const view={...(initial||{version:1,frame,camera,shapes:[],calibration:null})};delete view.alternate_views;return {...view,shapes:normalizeVisualRegions(view.shapes),review_context:observation};});
+  const [draft,setDraft]=useState(()=>{const view={...(initial||{version:1,frame,camera,shapes:[],calibration:null})};delete view.alternate_views;return seedVisualFrame({...view,review_context:observation},events,eventId);});
   const cameraAreas=visualCameraAreas(draft.camera);
-  const initialArea=initial?.shapes?.length?visualArea(initial.shapes[0]):cameraAreas[0];
+  const initialArea=draft.shapes.length?visualArea(draft.shapes[0]):cameraAreas[0];
   const [suggesting,setSuggesting]=useState(false),[suggestionStatus,setSuggestionStatus]=useState('');
   const suggestionCache=useRef(new WeakMap());
-  const [tool,setTool]=useState(initial?.shapes?.length?'select':defaultRegionTool(initialArea.key)),[target,setTarget]=useState(initial?.shapes?.[0]?.aspect||initialArea.aspects[0]),[label,setLabel]=useState(initial?.shapes?.[0]?.label||'Region'),[areaKey,setAreaKey]=useState(initialArea.key);
+  const [tool,setTool]=useState(draft.shapes.length?'select':defaultRegionTool(initialArea.key)),[target,setTarget]=useState(initial?.shapes?.[0]?.aspect||initialArea.aspects[0]),[label,setLabel]=useState(initial?.shapes?.[0]?.label||'Region'),[areaKey,setAreaKey]=useState(initialArea.key);
   const [region,setRegion]=useState(initialArea.region),[moving,setMoving]=useState(null);
   const [drawing,setDrawing]=useState(null),[referenceId,setReferenceId]=useState(initial?.comparison_selection??initial?.reference?.event_id??'auto'),[error,setError]=useState(''),[busy,setBusy]=useState(false);
-  const [ready,setReady]=useState(false),[selected,setSelected]=useState(initial?.shapes?.[0]?.id||'');
+  const [ready,setReady]=useState(false),[selected,setSelected]=useState(draft.shapes[0]?.id||'');
   const [scaleValue,setScaleValue]=useState(initial?.calibration?.length||''),[scaleUnit,setScaleUnit]=useState(initial?.calibration?.unit||'cm');
   const [controlDown,setControlDown]=useState(false),[view,setView]=useState({zoom:1,x:0,y:0}),stage=useRef(null);
   const area=VISUAL_AREAS.find(a=>a.key===areaKey)||visualArea({area_key:areaKey,label:region});
@@ -219,7 +256,7 @@ export default function VisualEventMarkup({initial,frame,camera,events=[],eventI
     const shape=gesture.current;if(!shape)return;gesture.current=null;
     if(event.currentTarget.hasPointerCapture(event.pointerId))event.currentTarget.releasePointerCapture(event.pointerId);
     if(shape.kind==='pan')return;
-    if(['move','resize'].includes(shape.kind)){if(shape.preview)setDraft(previous=>({...previous,shapes:previous.shapes.map(s=>s.id===shape.preview.id?shape.preview:s)}));setMoving(null);return;}
+    if(['move','resize'].includes(shape.kind)){if(shape.preview)setDraft(previous=>({...previous,shapes:previous.shapes.map(s=>s.id===shape.preview.id?{...shape.preview,source:'user_adjusted'}:s)}));setMoving(null);return;}
     const [a,b]=shape.points;
     if(shape.points.length>1&&(Math.abs(a.x-b.x)+Math.abs(a.y-b.y)>.002||shape.type==='highlight'))add(shape);else setDrawing(null);
   };
@@ -245,30 +282,6 @@ export default function VisualEventMarkup({initial,frame,camera,events=[],eventI
     }catch(e){setError(e.message||'Could not save visual markings.');}finally{setBusy(false);}
   };
   const baseline=references.filter(e=>hasPlaybackRegions(e.visual_annotation)&&e.time_s<=draft.frame.session_time_s).at(-1)?.visual_annotation;
-  const matchedFrames=useRef(new WeakSet());
-  useEffect(()=>{
-    if(!ready||!baseline||busy||draft.shapes.length||matchedFrames.current.has(draft.frame))return;
-    let active=true;
-    const frame=draft.frame,panel=dialog.current;
-    // Give a manual edit priority if it starts while the reference image decodes.
-    const cancel=()=>{active=false;matchedFrames.current.add(frame);};
-    panel?.addEventListener('pointerdown',cancel,true);
-    panel?.addEventListener('keydown',cancel,true);
-    Promise.all([createLandmarkTracker(baseline),loadVisualImage(frame)]).then(([match,image])=>{
-      if(!active)return;
-      matchedFrames.current.add(frame);
-      const shapes=match(image).map(shape=>({...shape,id:newId(),source:'baseline_match'}));
-      if(!shapes.length)return;
-      setDraft(prev=>prev.frame===frame&&!prev.shapes.length?{...prev,shapes}:prev);
-      setTool('select');setSelected(shapes[0].id);
-      setSuggestionStatus(shapes.length+' matched from your baseline. Adjust or accept.');
-    }).catch(()=>{if(active)matchedFrames.current.add(frame);});
-    return ()=>{
-      active=false;
-      panel?.removeEventListener('pointerdown',cancel,true);
-      panel?.removeEventListener('keydown',cancel,true);
-    };
-  },[ready,baseline,busy,draft.frame,draft.shapes.length]);
   const suggest=async()=>{
     if(busy||!ready||drawing||moving)return;
     setBusy(true);setSuggesting(true);setError('');setSuggestionStatus('');
@@ -312,7 +325,7 @@ export default function VisualEventMarkup({initial,frame,camera,events=[],eventI
       if(drawing||moving)throw Error('Finish the current mark before switching views.');
       viewDrafts.current[draft.camera.key]={...draft,comparison_selection:referenceId,ai_review:currentReview||(aiReview?{...aiReview,needs_recheck:true}:null)};
       const next=viewDrafts.current[key]||await onCameraChange(key,draft.frame.session_time_s);
-      const clean={...next,review_context:observation};delete clean.alternate_views;
+      const clean=viewDrafts.current[key]?{...next}:seedVisualFrame({...next,review_context:observation},events,eventId);delete clean.alternate_views;
       setDraft({...clean,shapes:normalizeVisualRegions(clean.shapes)});setView({zoom:1,x:0,y:0});setAiReview(clean.ai_review||null);setSelected(clean.shapes?.[0]?.id||'');setMeasured(null);setTool(clean.shapes?.length?'select':defaultRegionTool(visualCameraAreas(clean.camera)[0].key));setDrawing(null);setMoving(null);angle.current=[];gesture.current=null;setReferenceId(clean.comparison_selection??clean.reference?.event_id??'auto');setScaleValue(clean.calibration?.length||'');setScaleUnit(clean.calibration?.unit||'cm');
       const nextArea=clean.shapes?.length?visualArea(clean.shapes[0]):visualCameraAreas(clean.camera)[0];setSuggestionStatus('');const r=nextArea.region;setAreaKey(nextArea.key);setRegion(r);setTarget(VISUAL_ASPECTS[r][0]);setLabel(clean.shapes?.[0]?.label||VISUAL_ASPECTS[r][0]);
     }catch(e){setError(e.message||'Could not change camera.');}finally{setBusy(false);}
@@ -328,7 +341,7 @@ export default function VisualEventMarkup({initial,frame,camera,events=[],eventI
     <div className="visual-markup-body">
       <div ref={stage} className="visual-markup-stage" data-edit-bounds={controlDown} data-zoom={view.zoom}><div className="visual-zoom-tools" aria-label="Frame zoom"><button type="button" onClick={()=>zoomAt(1/1.2,stage.current.getBoundingClientRect().left+stage.current.clientWidth/2,stage.current.getBoundingClientRect().top+stage.current.clientHeight/2)}>−</button><span>{Math.round(view.zoom*100)}%</span><button type="button" onClick={()=>zoomAt(1.2,stage.current.getBoundingClientRect().left+stage.current.clientWidth/2,stage.current.getBoundingClientRect().top+stage.current.clientHeight/2)}>+</button><button type="button" onClick={()=>setView({zoom:1,x:0,y:0})}>Fit (0)</button></div><canvas style={{transform:`translate(${view.x}px, ${view.y}px) scale(${view.zoom})`,transformOrigin:'center'}} tabIndex={0} data-tool={tool} ref={canvas} width={draft.frame.width} height={draft.frame.height} aria-label="Event frame drawing canvas" onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={()=>{gesture.current=null;setDrawing(null);setMoving(null);}}/></div>
       <aside>
-        {onSuggest&&<section className="visual-copilot">{baseline&&<small>Using baseline at {visualClock(baseline.frame.session_time_s)}</small>}<button type="button" disabled={busy||!ready||!!drawing} onClick={suggest}>{suggesting?'Finding landmarks…':'Suggest landmarks'}</button><small role="status">{suggestionStatus||'Sends this frame to Claude for editable suggestions.'}</small></section>}
+        {onSuggest&&<section className="visual-copilot">{baseline&&<small>Previous marks · {visualClock(baseline.frame.session_time_s)}</small>}<button type="button" disabled={busy||!ready||!!drawing} onClick={suggest}>{suggesting?'Finding landmarks…':'Suggest landmarks'}</button><small role="status">{suggestionStatus||'Sends this frame to Claude for editable suggestions.'}</small></section>}
         <details className="visual-tool-guide" aria-label="How to use the selected tool"><summary>{visualToolGuide(tool,angle.current.length)[0]}</summary><p>{visualToolGuide(tool,angle.current.length)[1]}</p><small>{visualToolGuide(tool,angle.current.length)[2]} Drag the lower-right handle in Select to resize.</small>{drawing&&<span role="status">{['distance','scale','angle'].includes(tool)?`${angle.current.length} point(s) placed`:'Release to finish this mark'}</span>}</details>
         <section className="visual-control-card" data-region={area.region}><label>Body area<select aria-label="Body regions" style={{borderLeft:`5px solid ${area.color}`}} value={areaKey} onChange={e=>{const key=e.target.value;chooseArea(key);if(['select','ellipse','rectangle'].includes(tool))changeTool(draft.shapes.some(s=>isVisualRegion(s)&&visualArea(s).key===key)?'select':defaultRegionTool(key));}}>
  {!cameraAreas.some(a=>a.key===areaKey)&&<option value={areaKey}>{area.label}</option>}{Object.entries(cameraAreas.reduce((groups,a)=>{const key=/foot|toes|thigh|knee|lower-leg/.test(a.key)?'Lower limbs':/hand|arm|shoulder/.test(a.key)?'Upper limbs':/skin|other/.test(a.key)?'Other areas':'Body';(groups[key]??=[]).push(a);return groups;},{})).map(([group,items])=><optgroup key={group} label={group}>{items.map(a=><option key={a.key} value={a.key}>{a.label}</option>)}</optgroup>)}</select></label>
@@ -341,7 +354,8 @@ export default function VisualEventMarkup({initial,frame,camera,events=[],eventI
         {initial?.reference?.event_id===referenceId&&!referenceAnnotation&&<p>The original comparison event is unavailable. Applying these marks removes that comparison; the saved event is unchanged until then.</p>}
         <details className="visual-camera-context"><summary>Camera context (optional)</summary><label>Camera position<input value={draft.camera_context?.position||''} placeholder="For example: overhead, fixed mount" onChange={e=>setDraft(p=>({...p,camera_context:{...p.camera_context,position:e.target.value}}))}/></label><label>Approximate camera distance<input value={draft.camera_context?.distance||''} placeholder="For example: 80 cm" onChange={e=>setDraft(p=>({...p,camera_context:{...p.camera_context,distance:e.target.value}}))}/></label>{onRecapture&&<button type="button" disabled={busy} onClick={recapture}>Refresh frame at {visualClock(draft.frame.session_time_s)}</button>}</details>{(tool==='scale'||draft.calibration)&&<fieldset><legend>Optional known scale</legend><p>Use a ruler or object of known size in the same plane. Otherwise skip this tool.</p><label>Known length<input disabled={busy} aria-label="Known scale length" type="number" min="0.001" step="any" value={scaleValue} onChange={event=>{setScaleValue(event.target.value);setDraft(previous=>({...previous,calibration:previous.calibration?{...previous.calibration,length:event.target.value}:null}));}}/></label><label>Units<select disabled={busy} aria-label="Scale units" value={scaleUnit} onChange={event=>{setScaleUnit(event.target.value);setDraft(previous=>({...previous,calibration:previous.calibration?{...previous.calibration,unit:event.target.value}:null}));}}><option>cm</option><option>mm</option><option>in</option></select></label><p role="status">{draft.calibration&&Number(scaleValue)>0?`Scale ready: ${scaleValue} ${scaleUnit}`:'Click two endpoints, then enter the length between them.'}</p>{draft.calibration&&<button type="button" onClick={()=>remove(draft.calibration.shape_id)}>Remove scale</button>}</fieldset>}
         </details><section hidden={!draft.shapes.length} className="visual-control-card"><h3>Marks &amp; measurements</h3>
-        <div className="visual-markup-list" aria-label="Visual marks">{draft.shapes.map((shape,i)=>{const finding=currentReview?.findings?.find(f=>f.area_key===visualArea(shape).key);return <div key={shape.id}><button type="button" aria-pressed={selected===shape.id} onClick={()=>{chooseArea(visualArea(shape).key);setSelected(shape.id);changeTool('select');}}><MarkThumbnail annotation={draft} shape={shape}/><span>{shape.label}{finding&&<small>{visibleFindingText(finding.comparison||finding.observation)}</small>}{!isVisualRegion(shape)&&<small>{readableVisualMetric(shape)}</small>}</span></button><button type="button" aria-label={`Delete mark ${i+1}`} onClick={()=>remove(shape.id)}>×</button></div>})}</div>
+        <div className="visual-markup-list" aria-label="Visual marks">{draft.shapes.map((shape,i)=>{const finding=currentReview?.findings?.find(f=>f.area_key===visualArea(shape).key);return <div key={shape.id}><button type="button" aria-pressed={selected===shape.id} onClick={()=>{chooseArea(visualArea(shape).key);setSelected(shape.id);changeTool('select');}}><MarkThumbnail annotation={draft} shape={shape}/><span><b>{shape.label}</b>{shape.source==='prior_position'&&<small>Prior position · check this frame</small>}{finding&&<small>{visibleFindingText(finding.comparison||finding.observation)}</small>}{measured?.frame===draft.frame&&<small>{readableVisualMetric(measured.shapes.find(s=>s.id===shape.id)||shape,measured.comparisons?.find(c=>c.shape_id===shape.id))}</small>}</span></button><button type="button" aria-label={`Delete mark ${i+1}`} onClick={()=>remove(shape.id)}>×</button></div>})}</div>
+        {selectedShape&&isVisualRegion(selectedShape)&&!busy&&<CloudOutline key={JSON.stringify([draft.frame.capture_id,selectedShape.id,selectedShape.points])} shape={selectedShape} frame={draft.frame} onApply={shape=>setDraft(prev=>({...prev,shapes:prev.shapes.map(s=>s.id===shape.id?shape:s)}))}/>}
         {selectedShape?.source==='ai_suggestion'&&<label>Landmark<select aria-label="Suggested landmark identity" value={selectedShape.area_key} disabled={busy} onChange={e=>{
           const identity=VISUAL_AREAS.find(a=>a.key===e.target.value);
           if(identity)setDraft(prev=>({...prev,shapes:prev.shapes.map(s=>s.id===selected?{...s,suggested_area_key:s.suggested_area_key||s.area_key,area_key:identity.key,label:identity.label,aspect:identity.region,color:identity.color}:s)}));

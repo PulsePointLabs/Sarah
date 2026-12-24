@@ -46,3 +46,18 @@ test('camera views select only their own marks without nesting or losing others'
  const first={camera:{key:'main'},shapes:[{id:'m'}]},feet={camera:{key:'feet'},shapes:[{id:'f'}]},root={...first,alternate_views:[feet]};
  const selected=selectVisualAnnotationView(root,'feet');assert.equal(selected.shapes[0].id,'f');assert.equal(selected.alternate_views[0].shapes[0].id,'m');assert.equal(visualAnnotationViews(selected).length,2);assert.equal(selectVisualAnnotationView(root,'other'),null);
 });
+
+test('carry approved positions only across the same recording and preserve reopened edits',async()=>{
+  const {seedVisualFrame}=await import('./visualEventAnnotation.js');
+  const view={frame,camera,shapes:[]};
+  const region={id:'prior',area_key:'scrotum',type:'ellipse',role:'region',label:'Scrotum',points:line.points,metrics:{width_px:7}};
+  const previous={...view,frame:{...frame,session_time_s:9,capture_id:'prior-frame'},shapes:[region,line]};
+  const events=[{visual_annotation:previous},{visual_annotation:{...previous,camera:{...camera,fingerprint:'another-file'},shapes:[]}}];
+  const seeded=seedVisualFrame(view,events);
+  assert.deepEqual(seeded.shapes[0].points,region.points);
+  assert.notEqual(seeded.shapes[0].points,region.points);
+  assert.equal(seeded.shapes[0].metrics,undefined);
+  assert.equal(seeded.shapes.length,1);
+  assert.equal(seedVisualFrame({...seeded,shapes:[]},events).shapes.length,0);
+  assert.equal(seedVisualFrame({...view,camera:{...camera,key:'feet'}},events).shapes.length,0);
+});

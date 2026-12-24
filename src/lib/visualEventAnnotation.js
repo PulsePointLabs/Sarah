@@ -1,4 +1,4 @@
-import {visualArea,isVisualRegion,visualShapeBounds} from './visualAnatomy.js';
+import {normalizeVisualRegions,visualArea,isVisualRegion,visualShapeBounds} from './visualAnatomy.js';
 export const VISUAL_ANNOTATION_VERSION = 1;
 const finite = value => typeof value === 'number' && Number.isFinite(value);
 const clamp = value => Math.max(0, Math.min(1, value));
@@ -71,6 +71,11 @@ export function measureVisualShapes(annotation,imageData) {
       if(unitsPerPixel&&shape.type==='distance'){metrics.distance=metrics.distance_px*unitsPerPixel;metrics.unit=calibration.unit;}
     }
     if(['ellipse','rectangle'].includes(shape.type)&&shape.points.length===2){metrics.width_px=Math.abs(shape.points[1].x-shape.points[0].x)*width;metrics.height_px=Math.abs(shape.points[1].y-shape.points[0].y)*height;metrics.area_px2=metrics.width_px*metrics.height_px*(shape.type==='ellipse'?Math.PI/4:1);}
+    if(isVisualRegion(shape)&&shape.type==='highlight'&&shape.points.length>=3){
+      const b=visualShapeBounds(shape),points=shape.points;
+      metrics.width_px=(b.right-b.left)*width;metrics.height_px=(b.bottom-b.top)*height;
+      metrics.area_px2=Math.abs(points.reduce((sum,p,i)=>{const q=points[(i+1)%points.length];return sum+p.x*q.y-p.y*q.x;},0))*width*height/2;
+    }
     if(unitsPerPixel&&Number.isFinite(metrics.width_px)){metrics.width=metrics.width_px*unitsPerPixel;metrics.height=metrics.height_px*unitsPerPixel;metrics.unit=calibration.unit;}
     if(isVisualRegion(shape)&&imageData&&['ellipse','rectangle'].includes(shape.type))metrics.color=sampleColor(imageData,shape.points,shape.type);
     if(isVisualRegion(shape)&&shape.type==='highlight'&&shape.points.length>=3&&imageData){const b=visualShapeBounds(shape);metrics.color=sampleColor(imageData,[{x:b.left,y:b.top},{x:b.right,y:b.bottom}],(x,y)=>{let inside=false;const ps=shape.points;for(let i=0,j=ps.length-1;i<ps.length;j=i++){const a=ps[i],c=ps[j];if((a.y>y)!==(c.y>y)&&x<(c.x-a.x)*(y-a.y)/(c.y-a.y)+a.x)inside=!inside;}return inside;});}
@@ -206,6 +211,23 @@ export async function loadVisualImage(frame) {
   if(!/^data:image\/(?:jpeg|png);base64,/.test(frame.data_url||''))throw Error('Saved frame is missing or unsupported.');
   const image=new Image();image.src=frame.data_url;await image.decode();
   const canvas=document.createElement('canvas');canvas.width=frame.width;canvas.height=frame.height;canvas.getContext('2d').drawImage(image,0,0,frame.width,frame.height);return canvas;
+}
+
+// Seed only a new frame. Saved drafts (including deliberate deletions) are authoritative.
+export function seedVisualFrame(view,events,eventId) {
+  const shapes=normalizeVisualRegions(view.shapes);
+  if(view.updated_at||view.carried_from||!view.frame)return {...view,shapes};
+  const prior=events.filter(event=>!eventId||event.event_id!==eventId)
+    .flatMap(event=>visualAnnotationViews(event.visual_annotation))
+    .filter(a=>sameVisualCamera(a.camera,view.camera)&&a.frame?.session_time_s<view.frame.session_time_s
+      &&normalizeVisualRegions(a.shapes).some(isVisualRegion))
+    .sort((a,b)=>b.frame.session_time_s-a.frame.session_time_s)[0];
+  if(!prior)return {...view,shapes};
+  const present=new Set(shapes.filter(isVisualRegion).map(s=>visualArea(s).key));
+  const carried=normalizeVisualRegions(prior.shapes).filter(s=>isVisualRegion(s)&&!present.has(visualArea(s).key))
+    .map(({type,area_key,label,aspect,color,points})=>({type,area_key,label,aspect,color,role:'region',
+      id:crypto.randomUUID(),source:'prior_position',points:points.map(p=>({...p}))}));
+  return {...view,shapes:[...shapes,...carried],carried_from:{capture_id:prior.frame.capture_id,time_s:prior.frame.session_time_s}};
 }
 
 export function hasPlaybackRegions(annotation) {
